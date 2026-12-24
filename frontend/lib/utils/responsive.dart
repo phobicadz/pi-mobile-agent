@@ -36,14 +36,20 @@ class ResponsiveSizes {
   static const double chatMaxWidthDesktop = 800.0;
 
   // ============================================================================
-  // Input Area Layout
+  // Panes
   // ============================================================================
 
-  /// Maximum width for the input area (model selector + text field + buttons)
-  static const double inputAreaMaxWidth = 1000.0;
+  /// At or above this width the edits stand beside the chat as well as the
+  /// sessions. Below it the chat between them would be narrower than a tablet's.
+  static const double threePaneMinWidth = 1240.0;
 
-  /// Default horizontal padding for input area on tablets/desktops
-  static const double inputAreaHorizontalPadding = 16.0;
+  /// The pane holding the sessions and the files.
+  static const double sidePaneWidth = 300.0;
+
+  /// The pane holding the edits: a third of the window, within the widths a diff
+  /// is readable at and worth having.
+  static double editsPaneWidth(double windowWidth) =>
+      (windowWidth * 0.32).clamp(380.0, 480.0);
 
   // ============================================================================
   // Standard Padding Values
@@ -127,55 +133,12 @@ class ResponsiveSizes {
   /// The bottom padding under the prompt field, from the inset the browser
   /// reported.
   ///
-  /// This one is about the device, not the width: a phone in landscape is as
-  /// wide as a tablet and still has a home indicator to keep clear of, so it is
-  /// applied on every branch of [getInputAreaPadding]. With no inset reported
+  /// About the device, not the width: a phone in landscape is as wide as a tablet
+  /// and still has a home indicator to keep clear of. With no inset reported
   /// there is nothing to dip into, and the floor is the whole margin.
   static double inputBottomInset(double reported) {
     if (reported <= 0) return inputBottomFloor;
     return math.max(inputBottomFloor, reported - inputBottomDip);
-  }
-
-  /// Calculates centered padding for the input area to center it on wide screens
-  static EdgeInsets getInputAreaPadding(
-    double screenWidth, {
-    required EdgeInsets insets,
-  }) {
-    final screenSize = getScreenSize(screenWidth);
-
-    if (screenSize == ScreenSize.phone) {
-      // Phone: respect safe area insets
-      return EdgeInsets.only(
-        left: insets.left > 0 ? insets.left : paddingLarge,
-        right: insets.right > 0 ? insets.right : paddingLarge,
-        top: paddingMedium,
-        bottom: inputBottomInset(insets.bottom),
-      );
-    }
-
-    // Tablet/Desktop: center the input area
-    final horizontalInset = insets.left > 0 ? insets.left : 0;
-    final availableWidth = screenWidth - (2 * horizontalInset);
-    final inputWidth = inputAreaMaxWidth;
-
-    if (availableWidth > inputWidth) {
-      // Screen is wider than max input width - center it
-      final sidePadding = ((availableWidth - inputWidth) / 2) + horizontalInset;
-      return EdgeInsets.only(
-        left: sidePadding,
-        right: sidePadding,
-        top: paddingLarge,
-        bottom: inputBottomInset(insets.bottom),
-      );
-    } else {
-      // Screen is narrower than max width - use all available space
-      return EdgeInsets.only(
-        left: horizontalInset + paddingLarge,
-        right: (insets.right > 0 ? insets.right : 0) + paddingLarge,
-        top: paddingLarge,
-        bottom: inputBottomInset(insets.bottom),
-      );
-    }
   }
 
   // ============================================================================

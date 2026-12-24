@@ -6,6 +6,7 @@ import 'package:pi_mobile_agent/main.dart';
 import 'package:pi_mobile_agent/models/pi_models.dart';
 import 'package:pi_mobile_agent/providers/appearance_controller.dart';
 import 'package:pi_mobile_agent/services/pi_service.dart';
+import 'package:pi_mobile_agent/widgets/pane_header.dart';
 import 'package:provider/provider.dart';
 
 /// A service that reports a live connection, so HomeScreen renders the chat and
@@ -62,39 +63,49 @@ Future<void> pumpApp(WidgetTester tester, EdgeInsets insets,
 }
 
 void main() {
-  testWidgets('the prompt panel dips into the home-indicator band',
+  testWidgets('the tabs dip into the home-indicator band, and no further',
       (tester) async {
     await pumpApp(tester, notchedInsets);
 
-    final field = tester.getRect(find.byType(TextField));
     final screen = tester.getRect(find.byType(Scaffold));
+    final tabs = tester.getRect(find.byType(NavigationBar));
+    final label = tester.getRect(find.text('Sessions'));
 
-    // The band is a swipe zone, not a dead zone: the field reaches 12px into it
-    // instead of being pushed a whole 34px band above it. It was 50 while a
-    // fixed 16 was stacked on top of the inset.
-    expect(screen.bottom - field.bottom, notchedInsets.bottom - 12);
-
-    // ...and it still keeps 10px clear of the very bottom, where a tap would
-    // compete with the home gesture.
-    expect(screen.bottom - field.bottom, greaterThanOrEqualTo(10));
-    expect(field.bottom, lessThan(screen.bottom));
+    expect(tabs.bottom, screen.bottom,
+        reason: 'the bar is painted to the edge; it is what is in it that has to '
+            'keep clear');
+    // The band is a swipe zone, not a dead zone: the tabs reach 12px into it
+    // instead of being pushed a whole 34px band above it.
+    expect(tabs.height, 64 + notchedInsets.bottom - 12);
+    expect(screen.bottom - label.bottom, greaterThan(10),
+        reason: 'where a tap would compete with the home gesture');
   });
 
-  testWidgets('a browser that reports no insets keeps only a small margin',
-      (tester) async {
-    await pumpApp(tester, EdgeInsets.zero);
-
-    final field = tester.getRect(find.byType(TextField));
-    final screen = tester.getRect(find.byType(Scaffold));
-
-    // The dip is off the inset, so with no inset there is nothing to dip into:
-    // the floor is what the field keeps.
-    expect(screen.bottom - field.bottom, 10);
+  testWidgets('the prompt field stands just above the tabs', (tester) async {
+    for (final insets in [EdgeInsets.zero, notchedInsets]) {
+      await pumpApp(tester, insets);
+      final field = tester.getRect(find.byType(TextField));
+      final tabs = tester.getRect(find.byType(NavigationBar));
+      expect(tabs.top - field.bottom, 10,
+          reason: 'the inset is spent once, under the tabs, not again under the '
+              'field');
+    }
   });
 
-  testWidgets(
-      'side insets in landscape are not crowded out by the fixed padding',
+  testWidgets('the header keeps clear of the notch', (tester) async {
+    await pumpApp(tester, notchedInsets);
+    expect(tester.getRect(find.byType(PaneHeader).first).top, notchedInsets.top);
+  });
+
+  testWidgets('beside a pane there are no tabs, so the field keeps clear itself',
       (tester) async {
+    await pumpApp(tester, notchedInsets, size: const Size(1100, 800));
+    final field = tester.getRect(find.byType(TextField));
+    expect(find.byType(NavigationBar), findsNothing);
+    expect(800 - field.bottom, notchedInsets.bottom - 12);
+  });
+
+  testWidgets('side insets in landscape are kept clear of', (tester) async {
     await pumpApp(
       tester,
       const EdgeInsets.only(top: 0, left: 47, right: 47, bottom: 21),
@@ -102,12 +113,8 @@ void main() {
     );
 
     final field = tester.getRect(find.byType(TextField));
-    final screen = tester.getRect(find.byType(Scaffold));
-    expect(field.left, greaterThanOrEqualTo(47),
-        reason:
-            'the notch side inset has to beat the 16 the panel uses otherwise');
+    expect(field.left, greaterThanOrEqualTo(47));
     expect(field.right, lessThanOrEqualTo(844 - 47));
-    // A 21px inset dips to 9, which is under the floor: the floor wins.
-    expect(screen.bottom - field.bottom, 10);
+    expect(tester.takeException(), isNull);
   });
 }

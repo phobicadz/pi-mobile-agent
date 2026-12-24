@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../models/pi_models.dart';
@@ -29,10 +31,7 @@ class _ModelSelectorState extends State<ModelSelector> {
       builder: (context, _, __) {
         final viewModel = context.read<PiViewModel>();
         if (viewModel.availableModels.isEmpty) {
-          return const Padding(
-            padding: EdgeInsets.all(8),
-            child: Text('Loading models...'),
-          );
+          return const Text('Loading models...');
         }
 
         final models = viewModel.availableModels;
@@ -60,10 +59,7 @@ class _ModelSelectorState extends State<ModelSelector> {
         }
 
         if (listed.isEmpty) {
-          return const Padding(
-            padding: EdgeInsets.all(8),
-            child: Text('Loading models...'),
-          );
+          return const Text('Loading models...');
         }
 
         final remembered = _selectedModel;
@@ -81,26 +77,47 @@ class _ModelSelectorState extends State<ModelSelector> {
         final isCompactMode = screenSize == ScreenSize.phone;
         final menuMaxHeight = isCompactMode ? 300.0 : 400.0;
 
-        // The menu this opens already follows the theme - a dropdown paints
-        // with `Theme.canvasColor`, which is `colorScheme.surface` under
-        // Material 3, and its rows come from the theme's text styles. What did
-        // not follow it was the control itself: a light-grey box, an
-        // off-palette red, and a mid-grey icon, all of which read as chrome
-        // from another app the moment the chat around them has been repainted.
         final colorScheme = Theme.of(context).colorScheme;
 
-        return Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          decoration: BoxDecoration(
-            border: Border.all(color: colorScheme.outlineVariant),
-            borderRadius: BorderRadius.circular(8),
-          ),
+        // Closed, this is one line under the title: which model is answering, and
+        // that it can be changed. The menu it opens is where there is room for
+        // the provider and what the model accepts, so it is given its own width
+        // instead of the width of a name.
+        return DropdownButtonHideUnderline(
           child: DropdownButton<String>(
+            isDense: true,
             isExpanded: true,
-            underline: const SizedBox(),
+            // Part of the tap target, which a line of small text alone is not.
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            // The arrow is drawn beside the name instead: the button's own one is
+            // pinned to the far end of the header, away from what it opens.
+            icon: const SizedBox.shrink(),
+            borderRadius: BorderRadius.circular(12),
             hint: const Text('Select a model'),
             value: value,
+            menuWidth: math.min(360, MediaQuery.sizeOf(context).width - 32),
             menuMaxHeight: menuMaxHeight,
+            selectedItemBuilder: (context) => [
+              for (final model in listed)
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        model.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: model.available
+                                  ? colorScheme.onSurfaceVariant
+                                  : colorScheme.error,
+                            ),
+                      ),
+                    ),
+                    Icon(Icons.expand_more,
+                        size: 16, color: colorScheme.onSurfaceVariant),
+                  ],
+                ),
+            ],
             items: listed.map((model) {
               final offered = model.available;
               return DropdownMenuItem(

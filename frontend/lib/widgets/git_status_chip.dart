@@ -3,25 +3,13 @@ import 'package:provider/provider.dart';
 import '../models/pi_models.dart';
 import '../providers/pi_view_model.dart';
 
-/// The git branch, and the state behind it, at the right end of the app bar.
+/// The git branch and what it has to push or pull, for the header of the pane
+/// that lists what changed.
 ///
-/// It lives in the bar's actions rather than in its title. The title box is
-/// width-limited by the AppBar itself, so the most a flex inside it can do is
-/// fill that box - which is how a branch came to sit in the middle of a wide
-/// window with half the bar empty behind it. The actions are what the bar
-/// actually right-aligns, and this belongs with the other things that are read
-/// rather than pressed.
-///
-/// The branch name is what fits; whether the tree is dirty, mid-conflict, or
-/// unpushed is in the tooltip, because that is a sentence and the bar has no
-/// room for one.
+/// Whether the tree is dirty or mid-conflict is in the tooltip, because that is
+/// a sentence and the line has no room for one.
 class GitStatusChip extends StatelessWidget {
   const GitStatusChip({super.key});
-
-  /// A long branch name is shortened rather than allowed to push the context
-  /// percentage out of the bar. Branch names people choose fit well inside this;
-  /// the tooltip carries the name in full either way.
-  static const double _maxBranchWidth = 140;
 
   @override
   Widget build(BuildContext context) {
@@ -36,34 +24,35 @@ class GitStatusChip extends StatelessWidget {
           return const SizedBox.shrink();
         }
 
-        return Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          child: Tooltip(
-            message: git?.describe() ?? branchName,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.merge_type,
-                  size: 16,
-                  // A conflict is the one state the colour should say on its
-                  // own: unlike "dirty", it blocks the next commit.
-                  color: (git?.conflicted ?? 0) > 0
-                      ? Theme.of(context).colorScheme.error
-                      : null,
-                ),
-                const SizedBox(width: 4),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: _maxBranchWidth),
-                  child: Text(
-                    branchName,
-                    overflow: TextOverflow.ellipsis,
-                    maxLines: 1,
-                    style: Theme.of(context).textTheme.labelMedium,
-                  ),
-                ),
-              ],
-            ),
+        final ahead = git?.ahead ?? 0;
+        final behind = git?.behind ?? 0;
+        // What a branch is called, and whether it has something to push or pull.
+        // The rest of the working tree is in the tooltip.
+        final label = [
+          branchName,
+          if (ahead > 0) '$ahead ahead',
+          if (behind > 0) '$behind behind',
+        ].join(', ');
+
+        return Tooltip(
+          message: git?.describe() ?? branchName,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.merge_type,
+                size: 14,
+                // A conflict is the one state here a person has to act on, so it
+                // takes the theme's own error colour rather than one of its own.
+                color: (git?.conflicted ?? 0) > 0
+                    ? Theme.of(context).colorScheme.error
+                    : Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: 4),
+              Flexible(
+                child: Text(label, overflow: TextOverflow.ellipsis, maxLines: 1),
+              ),
+            ],
           ),
         );
       },

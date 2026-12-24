@@ -4,17 +4,32 @@ import '../models/pi_models.dart';
 import '../providers/pi_view_model.dart';
 import '../utils/code_highlight.dart';
 import '../utils/toast.dart';
+import '../utils/tool_step.dart' show baseName;
 import 'file_viewer.dart';
 import 'github_clone_dialog.dart';
+import 'pane_header.dart';
 
-/// Browse and view files in the current directory.
+/// Browse and view files, and choose the directory Pi works in.
 class FileBrowser extends StatefulWidget {
+  /// Whether this pane is the one being looked at. Coming back to it lists the
+  /// directory again: Pi has usually changed something in the meantime.
+  final bool active;
+
+  /// Pi has been moved to another directory, which starts a fresh conversation
+  /// there.
+  final VoidCallback? onDirectorySet;
+
   /// Passed straight to the viewer, which is where lines get selected. The
   /// prompt field is not this widget's to write in, so the handing over goes on
-  /// up to whoever opened this sheet.
+  /// up to whoever put this pane on screen.
   final void Function(String reference)? onUseInPrompt;
 
-  const FileBrowser({super.key, this.onUseInPrompt});
+  const FileBrowser({
+    super.key,
+    this.active = true,
+    this.onDirectorySet,
+    this.onUseInPrompt,
+  });
 
   @override
   State<FileBrowser> createState() => _FileBrowserState();
@@ -24,38 +39,55 @@ class _FileBrowserState extends State<FileBrowser> {
   FileListing? _listing;
   bool _loading = true;
   String? _error;
-  String? _currentPath;
   bool _applying = false;
+
+  /// Which listing was asked for last. Two quick taps are two requests, and the
+  /// first answer arriving second must not win.
+  int _request = 0;
 
   @override
   void initState() {
     super.initState();
-    // Not straight away: this sheet is mounted while the framework is building,
-    // and the first thing _browse does is tell the view model it is loading -
-    // which marks the provider above this widget dirty in the middle of a build.
-    // The listing is fetched once the frame that put this sheet on screen is
-    // finished, which is also when there is a spinner worth showing.
+    // Not straight away: this is mounted while the framework is building, and
+    // the first thing _browse does is tell the view model it is loading - which
+    // marks the provider above this widget dirty in the middle of a build.
     WidgetsBinding.instance.addPostFrameCallback((_) => _browse(null));
   }
 
+  @override
+  void didUpdateWidget(FileBrowser oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active && !oldWidget.active) {
+      WidgetsBinding.instance
+          .addPostFrameCallback((_) => _browse(_listing?.path));
+    }
+  }
+
   Future<void> _browse(String? path) async {
+    if (!mounted) return;
+    final request = ++_request;
     setState(() {
       _loading = true;
       _error = null;
-      _currentPath = path;
     });
 
     final vm = context.read<PiViewModel>();
 
     try {
       final listing = await vm.listFiles(path: path);
-      if (!mounted) return;
+      if (!mounted || request != _request) return;
       setState(() {
         _loading = false;
-        _listing = listing;
+        // A directory that could not be read leaves the one that could on
+        // screen, with the reason above it.
+        if (listing == null) {
+          _error = vm.error ?? 'Could not list that directory.';
+        } else {
+          _listing = listing;
+        }
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || request != _request) return;
       setState(() {
         _loading = false;
         _error = e.toString();
@@ -84,10 +116,14 @@ class _FileBrowserState extends State<FileBrowser> {
 
     setState(() => _applying = true);
     final vm = context.read<PiViewModel>();
+    // Held from before the wait: this pane belongs to the working directory, so
+    // changing that replaces it before the answer comes back.
+    final onDirectorySet = widget.onDirectorySet;
     final ok = await vm.setWorkingDirectory(listing.path);
+    if (ok) onDirectorySet?.call();
     if (!mounted) return;
     if (ok) {
-      Navigator.of(context).pop();
+      setState(() => _applying = false);
     } else {
       setState(() {
         _applying = false;
@@ -99,7 +135,7 @@ class _FileBrowserState extends State<FileBrowser> {
   /// Clone one of the user's GitHub repositories into the directory being shown.
   ///
   /// Then go into it. The reason a person clones a repository here is to work on
-  /// it, and the sheet is now sitting in it with "Set as working directory" one
+  /// it, and the pane is now sitting in it with "Set as working directory" one
   /// tap away — which is the whole flow, and also the clearest possible proof
   /// that the clone worked.
   Future<void> _cloneFromGitHub() async {
@@ -116,7 +152,7 @@ class _FileBrowserState extends State<FileBrowser> {
     );
 
     if (cloned == null || cloned.isEmpty || !mounted) return;
-    showToast(context, 'Cloned ${_dirName(cloned)}');
+    showToast(context, 'Cloned ${baseName(cloned)}');
     _browse(cloned);
   }
 
@@ -167,12 +203,6 @@ class _FileBrowserState extends State<FileBrowser> {
       // Refresh the current listing so the new folder appears.
       _browse(listing.path);
     }
-  }
-
-  String _dirName(String path) {
-    final trimmed = path.replaceAll(RegExp(r'[\\/]+$'), '');
-    final segments = trimmed.split(RegExp(r'[\\/]'));
-    return segments.isEmpty ? trimmed : segments.last;
   }
 
   String _formatFileSize(int? bytes) {
@@ -242,216 +272,177 @@ class _FileBrowserState extends State<FileBrowser> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     final listing = _listing;
+    final busy = _loading || _applying;
+    final parent = listing?.parent;
+    final piIsHere = listing != null && listing.path == listing.current;
 
-    return SingleChildScrollView(
-      child: Column(
-        children: [
-          // Header
-          Padding(
-            padding: const EdgeInsets.all(12),
-            child: Row(
-              children: [
-                const Icon(Icons.folder_open),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'File Browser',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                ),
-                if (_loading || _applying)
-                  const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                else ...[
-                  IconButton(
-                    icon: const Icon(Icons.cloud_download),
-                    tooltip: 'Clone from GitHub',
-                    onPressed:
-                        listing == null ? null : _cloneFromGitHub,
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.create_new_folder),
-                    tooltip: 'New folder',
-                    onPressed: listing == null ? null : _showCreateFolderDialog,
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.refresh),
-                    tooltip: 'Refresh',
-                    onPressed: () => _browse(_currentPath),
-                  ),
-                ],
-              ],
-            ),
-          ),
-
-          // Error message
-          if (_error != null)
-            Container(
-              width: double.infinity,
-              // The theme's own error pair, so this reads in light and in dark
-              // instead of being a pale block that only makes sense on one.
-              color: Theme.of(context).colorScheme.errorContainer,
-              padding: const EdgeInsets.all(10),
-              child: Text(
-                _error!,
-                style: TextStyle(
-                  color: Theme.of(context).colorScheme.onErrorContainer,
-                  fontSize: 13,
-                ),
-              ),
-            ),
-
-          // Action buttons for current directory
-          if (listing != null && !_loading)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              child: SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  icon: const Icon(Icons.check),
-                  label: Text(
-                    _applying ? 'Switching...' : 'Set as working directory',
-                  ),
-                  onPressed: _applying ? null : _setWorkingDirectory,
-                ),
-              ),
-            ),
-
-          // Current path
-          if (listing != null && !_loading) ...[
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Location: ${listing.path}',
-                      style: Theme.of(context).textTheme.bodySmall,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  if (listing.parent != null)
-                    TextButton.icon(
-                      icon: const Icon(Icons.arrow_upward, size: 18),
-                      label: const Text('Up'),
-                      onPressed: () => _browse(listing.parent),
-                    ),
-                ],
-              ),
-            ),
-
-            // Roots (drives on Windows, / on Unix)
-            if (listing.roots.isNotEmpty) ...[
-              Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                child: Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    for (final root in listing.roots)
-                      ActionChip(
-                        avatar: const Icon(Icons.storage, size: 16),
-                        label: Text(root.name),
-                        onPressed: listing.path == root.path
-                            ? null
-                            : () => _browse(root.path),
-                      ),
-                  ],
-                ),
-              ),
-            ],
-
-            // Recent directories
-            if (listing.recent.isNotEmpty) ...[
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    'Recent',
-                    style: Theme.of(context).textTheme.labelLarge,
-                  ),
-                ),
-              ),
-              SizedBox(
-                height: 45,
-                child: ListView.builder(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  itemCount: listing.recent.length,
-                  itemBuilder: (context, index) {
-                    final recent = listing.recent[index];
-                    return Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: ActionChip(
-                        avatar: const Icon(Icons.history, size: 16),
-                        label: Text(_dirName(recent)),
-                        onPressed: listing.path == recent
-                            ? null
-                            : () => _browse(recent),
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ],
-
-            const Divider(height: 1),
-
-            // Files and folders list
-            if (listing.entries.isEmpty)
-              Padding(
-                padding: const EdgeInsets.all(32),
-                child: Center(
-                  child: Text(
-                    'This directory is empty',
-                    style: Theme.of(context).textTheme.bodyMedium,
-                  ),
+    return Column(
+      children: [
+        PaneHeader(
+          title: listing == null ? 'Files' : baseName(listing.path),
+          titleTooltip: listing?.path,
+          subtitle: parent == null ? null : Text(parent),
+          actions: [
+            if (busy)
+              const Padding(
+                padding: EdgeInsets.all(14),
+                child: SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(strokeWidth: 2),
                 ),
               )
             else
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 400),
-                child: ListView.separated(
-                  shrinkWrap: true,
-                  itemCount: listing.entries.length,
-                  separatorBuilder: (_, __) => const Divider(height: 1),
-                  itemBuilder: (context, index) {
-                    final entry = listing.entries[index];
-                    final isDir = entry.isDirectory == true;
-
-                    return ListTile(
-                      leading: Icon(
-                        _getFileIcon(entry),
-                        size: 20,
-                      ),
-                      title: Text(
-                        entry.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      subtitle:
-                          isDir ? null : Text(_formatFileSize(entry.size)),
-                      trailing: Icon(
-                        isDir ? Icons.chevron_right : Icons.open_in_new,
-                        size: 18,
-                      ),
-                      onTap: () => _openFile(entry),
-                    );
-                  },
-                ),
+              IconButton(
+                icon: const Icon(Icons.refresh),
+                tooltip: 'Refresh',
+                onPressed: () => _browse(listing?.path),
               ),
+            IconButton(
+              icon: const Icon(Icons.cloud_download_outlined),
+              // Said "clone" rather than "download": the clone keeps the
+              // repository's history and remote, which is the point.
+              tooltip: 'Clone from GitHub',
+              onPressed: listing == null || busy ? null : _cloneFromGitHub,
+            ),
+            IconButton(
+              icon: const Icon(Icons.create_new_folder_outlined),
+              tooltip: 'New folder',
+              onPressed:
+                  listing == null || busy ? null : _showCreateFolderDialog,
+            ),
           ],
+        ),
+        if (_error != null)
+          Container(
+            width: double.infinity,
+            color: scheme.errorContainer,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            child: Text(
+              _error!,
+              style: TextStyle(color: scheme.onErrorContainer, fontSize: 13),
+            ),
+          ),
+        if (listing != null) ...[
+          if (listing.recent.isNotEmpty || listing.roots.isNotEmpty)
+            _shortcuts(listing),
+          Expanded(child: _entries(listing)),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+            child: piIsHere
+                ? Row(
+                    children: [
+                      Icon(Icons.check,
+                          size: 18, color: scheme.onSurfaceVariant),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Pi is working in this folder',
+                          style: theme.textTheme.bodySmall
+                              ?.copyWith(color: scheme.onSurfaceVariant),
+                        ),
+                      ),
+                    ],
+                  )
+                : SizedBox(
+                    width: double.infinity,
+                    child: FilledButton(
+                      onPressed: busy ? null : _setWorkingDirectory,
+                      child: Text(
+                          _applying ? 'Switching…' : 'Set as working directory'),
+                    ),
+                  ),
+          ),
+        ],
+      ],
+    );
+  }
 
-          const SizedBox(height: 12),
+  /// The ways to somewhere else that are not up or down from here: directories
+  /// worked in lately, then the roots.
+  Widget _shortcuts(FileListing listing) {
+    Widget chip(IconData icon, String label, String path) => Padding(
+          padding: const EdgeInsets.only(right: 6),
+          child: ActionChip(
+            avatar: Icon(icon, size: 16),
+            label: Text(label),
+            tooltip: path,
+            onPressed: listing.path == path ? null : () => _browse(path),
+          ),
+        );
+
+    return SizedBox(
+      height: 48,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        children: [
+          for (final path in listing.recent)
+            chip(Icons.history, baseName(path), path),
+          for (final root in listing.roots)
+            chip(Icons.storage, root.name, root.path),
         ],
       ),
+    );
+  }
+
+  Widget _entries(FileListing listing) {
+    final scheme = Theme.of(context).colorScheme;
+    final parent = listing.parent;
+    final shape =
+        RoundedRectangleBorder(borderRadius: BorderRadius.circular(10));
+
+    return ListView(
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      children: [
+        if (parent != null)
+          ListTile(
+            dense: true,
+            shape: shape,
+            leading: const Icon(Icons.arrow_upward, size: 20),
+            title: Text('Up to ${baseName(parent)}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 14)),
+            onTap: () => _browse(parent),
+          ),
+        if (listing.entries.isEmpty)
+          const Padding(
+            padding: EdgeInsets.all(32),
+            child: Center(child: Text('This directory is empty')),
+          ),
+        for (final entry in listing.entries)
+          ListTile(
+            dense: true,
+            shape: shape,
+            leading: Icon(
+              _getFileIcon(entry),
+              size: 20,
+              color: entry.isDirectory == true
+                  ? scheme.primary
+                  : scheme.onSurfaceVariant,
+            ),
+            title: Text(
+              entry.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 14),
+            ),
+            trailing: entry.isDirectory == true
+                ? const Icon(Icons.chevron_right, size: 18)
+                : Text(
+                    _formatFileSize(entry.size),
+                    style: Theme.of(context)
+                        .textTheme
+                        .bodySmall
+                        ?.copyWith(color: scheme.onSurfaceVariant),
+                  ),
+            onTap: () => _openFile(entry),
+          ),
+      ],
     );
   }
 }

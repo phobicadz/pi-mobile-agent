@@ -113,13 +113,8 @@ void main() {
     await openSessionPicker(tester);
     await settle(tester);
 
-    final row = find.ancestor(
-      of: find.text(ofTitle),
-      matching: find.byType(ListTile),
-    );
-    await tester.tap(
-      find.descendant(of: row, matching: find.byIcon(Icons.edit_outlined)),
-    );
+    await openSessionMenu(tester, ofTitle);
+    await tester.tap(find.text('Rename'));
     await settle(tester);
   }
 
@@ -132,7 +127,7 @@ void main() {
     await openSessionPicker(tester);
     await settle(tester);
 
-    expect(find.byIcon(Icons.edit_outlined), findsNWidgets(2),
+    expect(find.byTooltip('Rename or delete'), findsNWidgets(2),
         reason: 'a name is how a session is found again, so the control belongs '
             'on the list that is searched by name, not only inside a chat');
 

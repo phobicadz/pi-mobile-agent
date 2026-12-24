@@ -78,7 +78,10 @@ Finder replies() => find.byWidgetPredicate(
 double bubbleWidth(WidgetTester tester, [Finder? which]) => tester
     .getSize(find.descendant(
       of: which ?? replies().last,
-      matching: find.byType(AnimatedContainer),
+      matching: find.byWidgetPredicate((w) =>
+          w is Container &&
+          w.constraints != null &&
+          w.decoration is BoxDecoration),
     ))
     .width;
 

@@ -47,13 +47,34 @@ class ContextMeter extends StatelessWidget {
           child: Center(
             child: Tooltip(
               message: _tooltip(stats!, percent),
-              child: Text(
-                '${percent.round()}%',
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: color,
-                  fontWeight: FontWeight.w600,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // Drawn as well as written: how full is a shape, and a shape is
+                  // read without stopping to read.
+                  SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      value: (percent / 100).clamp(0.0, 1.0),
+                      strokeWidth: 3,
+                      color: color == theme.colorScheme.onSurfaceVariant
+                          ? theme.colorScheme.primary
+                          : color,
+                      backgroundColor:
+                          theme.colorScheme.surfaceContainerHighest,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    '${percent.round()}%',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: color,
+                      fontWeight: FontWeight.w600,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
               ),
             ),
           ),

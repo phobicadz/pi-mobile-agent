@@ -102,13 +102,7 @@ void main() {
     return (service, viewModel);
   }
 
-/// A session row in the picker sheet.
-///
-/// Scoped to the sheet on purpose: the menu is a list of ListTiles as well, and
-/// "the first tile on the screen" is whichever one happens to be there.
-Finder sessionRow(WidgetTester tester) => find
-    .descendant(of: find.byType(BottomSheet), matching: find.byType(ListTile))
-    .first;
+  Finder firstRow() => find.byType(ListTile).first;
 
   testWidgets('restoring a session shows a busy state over the chat',
       (tester) async {
@@ -118,7 +112,7 @@ Finder sessionRow(WidgetTester tester) => find
     await settle(tester);
     expect(find.text('The one from earlier'), findsOneWidget);
 
-    await tester.tap(sessionRow(tester));
+    await tester.tap(firstRow());
     await settle(tester);
 
     expect(viewModel.resumingSession, isTrue);
@@ -146,37 +140,19 @@ Finder sessionRow(WidgetTester tester) => find
 
     await openSessionPicker(tester);
     await settle(tester);
-    await tester.tap(sessionRow(tester));
+    await tester.tap(firstRow());
     await settle(tester);
 
-    expect(
-        tester
-            .widget<InkWell>(find.descendant(
-              of: find.byType(AppBar),
-              matching: find.ancestor(
-                of: find.byIcon(Icons.forum_outlined),
-                matching: find.byType(InkWell),
-              ),
-            ))
-            .onTap,
-        isNull,
+    await openSessionPicker(tester);
+    expect(tester.widget<ListTile>(firstRow()).onTap, isNull,
         reason: 'a second resume started over the first would race the history '
             'being loaded into the live session');
 
     service.completeResume();
     await settle(tester);
 
-    expect(
-        tester
-            .widget<InkWell>(find.descendant(
-              of: find.byType(AppBar),
-              matching: find.ancestor(
-                of: find.byIcon(Icons.forum_outlined),
-                matching: find.byType(InkWell),
-              ),
-            ))
-            .onTap,
-        isNotNull);
+    await openSessionPicker(tester);
+    expect(tester.widget<ListTile>(firstRow()).onTap, isNotNull);
 
     viewModel.dispose();
   });
@@ -200,7 +176,7 @@ Finder sessionRow(WidgetTester tester) => find
 
     await openSessionPicker(tester);
     await settle(tester);
-    await tester.tap(sessionRow(tester));
+    await tester.tap(firstRow());
     await settle(tester);
 
     expect(viewModel.resumingSession, isFalse,
@@ -209,17 +185,8 @@ Finder sessionRow(WidgetTester tester) => find
     expect(find.text('Restoring session…'), findsNothing);
     expect(viewModel.error, contains('Failed to resume session'));
 
-    expect(
-        tester
-            .widget<InkWell>(find.descendant(
-              of: find.byType(AppBar),
-              matching: find.ancestor(
-                of: find.byIcon(Icons.forum_outlined),
-                matching: find.byType(InkWell),
-              ),
-            ))
-            .onTap,
-        isNotNull);
+    await openSessionPicker(tester);
+    expect(tester.widget<ListTile>(firstRow()).onTap, isNotNull);
 
     viewModel.dispose();
   });

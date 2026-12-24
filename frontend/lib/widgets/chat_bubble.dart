@@ -13,8 +13,12 @@ import '../utils/code_highlight.dart';
 import '../utils/format.dart';
 import '../utils/markdown_tables.dart';
 import '../utils/responsive.dart';
+import '../utils/session_edits.dart';
 import '../utils/toast.dart';
+import '../utils/tool_step.dart';
+import 'diff_block.dart';
 import 'image_viewer.dart';
+import 'turn_status.dart';
 
 class ChatBubble extends StatelessWidget {
   final PiMessage message;
@@ -41,16 +45,32 @@ class ChatBubble extends StatelessWidget {
   /// size a bubble reads for itself would not be.
   final double fontScale;
 
-  /// The compact chat view: a tool call shows what it ran, not what it printed.
+  /// Steps as lines: a tool call is what it did and to what, and opens on tap.
   ///
   /// Passed in like [fontScale], for the same reason - the body is cached, so a
   /// view mode a bubble read for itself would not be part of the cache key, and
   /// toggling the setting would leave every message in the shape it had before.
-  ///
-  /// What it hides is only ever the *result*. The command, the arguments, an
-  /// edit's diff and everything Pi wrote stay: a compact view is a shorter
-  /// record of the same turn, not a different turn.
   final bool compact;
+
+  /// Whether this message continues the bubble above it, and whether the next
+  /// one continues this one.
+  ///
+  /// Pi sends a message per step, so one answer is many of them. They are drawn
+  /// as one bubble, but stay one list item each: merging them would build a
+  /// hundred-step run whole every time any of it scrolled into view, and would
+  /// throw away the body cache whenever the last step changed.
+  final bool joinsPrevious;
+  final bool joinsNext;
+
+  /// A line above this segment, where the run turns from work to text or back.
+  final bool ruleAbove;
+
+  /// What the copy button copies, when that is more than this message: the last
+  /// segment of a run copies the whole answer.
+  final String? copyText;
+
+  /// A control under the reply, beside the copy button.
+  final Widget? footer;
 
   const ChatBubble({
     super.key,
@@ -60,6 +80,11 @@ class ChatBubble extends StatelessWidget {
     this.onToggleExpanded,
     this.fontScale = 1.0,
     this.compact = false,
+    this.joinsPrevious = false,
+    this.joinsNext = false,
+    this.ruleAbove = false,
+    this.copyText,
+    this.footer,
   });
 
   /// One size in this bubble, scaled.
@@ -68,28 +93,29 @@ class ChatBubble extends StatelessWidget {
   /// design is still readable in the code and only one thing multiplies them.
   double _font(double base) => base * fontScale;
 
+  /// Whether a message draws anything.
+  ///
+  /// An assistant reply that has started but has no text yet is Pi thinking.
+  /// Keeping it renders the bubble plus its live status, which is the typing
+  /// indicator; empty finished messages stay hidden - unless the provider
+  /// reported why it failed, which is the whole content of that reply. A
+  /// compaction always draws: "the pause freed nothing" is worth saying.
+  static bool isVisible(PiMessage message) =>
+      message.compaction != null ||
+      message.content.isNotEmpty ||
+      message.toolCalls.isNotEmpty ||
+      message.images.isNotEmpty ||
+      message.errorMessage != null ||
+      message.streaming;
+
   @override
   Widget build(BuildContext context) {
     final isAssistant = message.role == 'assistant';
 
-    // An assistant reply that has started but has no text yet is Pi thinking.
-    // Keeping it renders the bubble header plus its streaming spinner, which is
-    // the typing indicator; empty finished messages stay hidden - unless the
-    // provider reported why it failed, which is the whole content of that reply.
-    // A compaction is exempt from this rule: even the one that did not happen
-    // has something to say, and "the pause freed nothing" is the whole content
-    // of that line.
-    if (message.compaction == null &&
-        message.content.isEmpty &&
-        message.toolCalls.isEmpty &&
-        message.images.isEmpty &&
-        message.errorMessage == null &&
-        !message.streaming) {
-      return const SizedBox.shrink();
-    }
+    if (!isVisible(message)) return const SizedBox.shrink();
 
     // Every colour in this bubble comes from the theme the app is on, including
-    // whichever colour scheme was chosen in the drawer. See
+    // whichever colour scheme was chosen in the settings. See
     // utils/chat_palette.dart for what each one is, and why they are token pairs
     // rather than the literals these replace.
     final palette = ChatPalette.from(Theme.of(context));
@@ -144,11 +170,6 @@ class ChatBubble extends StatelessWidget {
     // "this is output", and a signal that moved with the user's colour choice
     // would stop being one.
     final accentColor = palette.accentFor(isAssistant);
-    // The bubble's own header, measured on the bubble it sits on: `primary` on
-    // `primaryContainer` is the pair the palette never measures (2.3:1 under
-    // Nord), and M3 already publishes the right colour for it.
-    final headerColor = isAssistant ? accentColor : palette.userHeader;
-
     // The colours a message's *parts* are drawn in are read where the parts are
     // built (`_buildBody`), from the same palette: what is left here is what the
     // bubble's own chrome needs - its background, its accent, its muted icons.
@@ -182,107 +203,130 @@ class ChatBubble extends StatelessWidget {
     final maxWidth =
         ResponsiveSizes.getChatMaxWidth(screenWidth, expanded: expanded);
 
-    // A bubble with nothing to say has nothing to copy: no button then.
-    final copyText = message.copyableText;
-    final canCopy = copyText.isNotEmpty;
+    // Nothing to copy, no button - and none on a segment that is not the end of
+    // its bubble, or on a reply still being written.
+    final copyable = copyText ?? message.copyableText;
+    final copyButton = copyable.isEmpty || joinsNext || status != null
+        ? null
+        : IconButton(
+            icon: const Icon(Icons.content_copy, size: 15),
+            // Measured on the bubble it is drawn on: `onPrimaryContainer` is
+            // the colour M3 publishes for your own.
+            color: isAssistant ? mutedColor : palette.userHeader,
+            tooltip: 'Copy',
+            visualDensity: VisualDensity.compact,
+            style: IconButton.styleFrom(
+              minimumSize: const Size(32, 32),
+              padding: const EdgeInsets.all(4),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            onPressed: () => _copyMessage(context, copyable),
+          );
+
+    // One selection area for the whole reply, not a selectable widget per
+    // Markdown block.
+    //
+    // `MarkdownBody(selectable: true)` builds a `SelectableText` - a read-only
+    // text field with its own focus and its own selection - for every paragraph,
+    // list and heading. Each one is its own selection domain, so a chunk that
+    // starts in one paragraph and ends in another, or runs across a code block,
+    // has no drag that reaches it. With the blocks rendered as plain `Text.rich`
+    // inside a single SelectionArea they share one selection registry.
+    final content = SelectionArea(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: body,
+      ),
+    );
+
+    // The corner that points at whoever said it is the tight one; where a
+    // segment meets the next there is no corner at all.
+    const round = Radius.circular(18), tail = Radius.circular(4);
+    final radius = BorderRadius.only(
+      topLeft: joinsPrevious ? Radius.zero : round,
+      topRight: joinsPrevious ? Radius.zero : round,
+      bottomLeft: joinsNext ? Radius.zero : (isAssistant ? tail : round),
+      bottomRight: joinsNext ? Radius.zero : (isAssistant ? round : tail),
+    );
+
+    final bubble = GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onDoubleTap: phone ? null : onToggleExpanded,
+      // A slow glow around the reply Pi is still writing. The status line inside
+      // the bubble names what is happening; this is the part a wall of finished
+      // messages cannot show - which bubble is the live one.
+      child: _ProcessingGlow(
+        active: message.streaming,
+        color: accentColor,
+        borderRadius: radius,
+        joinsPrevious: joinsPrevious,
+        child: Container(
+          width: isAssistant ? double.infinity : null,
+          constraints: BoxConstraints(maxWidth: maxWidth),
+          padding: EdgeInsets.fromLTRB(
+              14, joinsPrevious ? 0 : 10, 14, joinsNext ? 0 : 10),
+          decoration: BoxDecoration(
+            color: bubbleColor,
+            borderRadius: radius,
+            // Two boxes of one colour meeting at a fractional pixel show a
+            // hairline of the page between them. This paints the seam shut.
+            boxShadow: [
+              if (joinsPrevious)
+                BoxShadow(color: bubbleColor, offset: const Offset(0, -1)),
+            ],
+          ),
+          child: isAssistant
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (ruleAbove) _rule(palette),
+                    content,
+                    // The one busy indicator: passed in by ChatList for the
+                    // bubble that is actually streaming, so there is never a
+                    // second spinner anywhere else.
+                    if (status != null) status!,
+                    if (footer != null || copyButton != null)
+                      Padding(
+                        padding: EdgeInsets.only(top: footer == null ? 0 : 8),
+                        child: Row(
+                          children: [
+                            if (footer != null)
+                              Expanded(child: footer!)
+                            else
+                              const Spacer(),
+                            if (copyButton != null) copyButton,
+                          ],
+                        ),
+                      ),
+                  ],
+                )
+              : Row(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Flexible(child: content),
+                    if (copyButton != null) ...[
+                      const SizedBox(width: 6),
+                      copyButton,
+                    ],
+                  ],
+                ),
+        ),
+      ),
+    );
 
     return RepaintBoundary(
       child: Align(
         alignment: isAssistant ? Alignment.centerLeft : Alignment.centerRight,
-        // Inside the alignment, so the gesture belongs to the bubble and not to
-        // the empty stretch of row beside a short one.
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onDoubleTap: phone ? null : onToggleExpanded,
-          // A slow glow around the reply Pi is still writing. The status line
-          // inside the bubble names what is happening; this is the part a wall of
-          // finished messages cannot show - which bubble is the live one. It
-          // paints behind the bubble and stops the moment the reply finishes.
-          child: _ProcessingGlow(
-            active: message.streaming,
-            color: accentColor,
-            child: AnimatedContainer(
-            duration: const Duration(milliseconds: 180),
-            curve: Curves.easeOutCubic,
-            constraints: BoxConstraints(maxWidth: maxWidth),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: bubbleColor,
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    // The header is drawn *on the bubble*, so it takes the
-                    // colour measured on that bubble: `onPrimaryContainer` for
-                    // your own (the pair M3 publishes for primaryContainer),
-                    // the raised tertiary for Pi's. `primary` on
-                    // `primaryContainer` is the pair the palette never measures.
-                    Icon(
-                      isAssistant ? Icons.smart_toy : Icons.person,
-                      size: 16,
-                      color: headerColor,
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      isAssistant ? 'Pi' : 'You',
-                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                          color: headerColor, fontWeight: FontWeight.bold),
-                    ),
-                    // Copy button in the top-right corner of the bubble. The header
-                    // row already spans the whole bubble, so a Spacer puts it in the
-                    // corner without changing any widths, and being in the row's own
-                    // band it can never cover the reply.
-                    if (canCopy) ...[
-                      const Spacer(),
-                      IconButton(
-                        icon: const Icon(Icons.content_copy, size: 15),
-                        color: mutedColor,
-                        tooltip: 'Copy',
-                        visualDensity: VisualDensity.compact,
-                        style: IconButton.styleFrom(
-                          minimumSize: const Size(26, 26),
-                          padding: const EdgeInsets.all(4),
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
-                        onPressed: () => _copyMessage(context, copyText),
-                      ),
-                    ],
-                  ],
-                ),
-                const SizedBox(height: 6),
-                // One selection area for the whole reply, not a selectable
-                // widget per Markdown block.
-                //
-                // `MarkdownBody(selectable: true)` builds a `SelectableText` -
-                // a read-only text field with its own focus and its own
-                // selection - for every paragraph, list and heading. Each one is
-                // its own selection domain, so a reply you actually want to copy
-                // out of is the one thing you cannot select: a chunk that starts
-                // in one paragraph and ends in another, or runs across a code
-                // block, has no drag that reaches it.
-                //
-                // With the blocks rendered as plain `Text.rich` inside a single
-                // SelectionArea they share one selection registry, and the drag
-                // goes across them. Tool output is inside here too, which is
-                // exactly the text worth copying off a phone.
-                SelectionArea(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: body,
-                  ),
-                ),
-                // The one busy indicator: passed in by ChatList for the bubble that
-                // is actually streaming (or for the "thinking" placeholder), so
-                // there is never a second spinner anywhere else.
-                if (status != null) status!,
-              ],
-            ),
-          ),
+        // Side and colour say who is speaking. Neither reaches a screen reader,
+        // so it is also said in words.
+        child: Semantics(
+          container: true,
+          label: joinsPrevious ? null : (isAssistant ? 'Pi' : 'You'),
+          child: isAssistant
+              ? bubble
+              : Padding(padding: const EdgeInsets.only(left: 40), child: bubble),
         ),
-      ),
       ),
     );
   }
@@ -462,14 +506,22 @@ class ChatBubble extends StatelessWidget {
         _buildModelError(context, message, palette),
       if (message.content.isNotEmpty)
         _buildContent(context, message.content, bodyColor, palette),
+      // The answer and the work are told apart by a line, not by a box each.
+      if (compact && message.content.isNotEmpty && message.toolCalls.isNotEmpty)
+        _rule(palette),
       for (final tool in message.toolCalls)
-        _buildTool(context, tool, toolColor, palette),
+        _buildTool(tool, toolColor, palette),
     ];
   }
 
   /// A response the provider refused. Pi reports why in `errorMessage`, and that
   /// text is the only thing the run produced - hiding it is what makes a model
   /// the account cannot use look like a model that is simply not answering.
+  Widget _rule(ChatPalette palette) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Divider(height: 1, thickness: 1, color: palette.bubbleRule),
+      );
+
   Widget _buildModelError(
       BuildContext context, PiMessage message, ChatPalette palette) {
     final color = palette.error;
@@ -553,6 +605,7 @@ class ChatBubble extends StatelessWidget {
           Object.hash(
             tool.id,
             tool.name,
+            tool.isError,
             tool.result?.length ?? -1,
             Object.hashAll(tool.result?.codeUnits ?? const <int>[]),
             // The images a tool returned are part of what it returned, and a
@@ -708,79 +761,81 @@ class ChatBubble extends StatelessWidget {
     );
   }
 
-  Widget _buildTool(BuildContext context, PiTool tool, Color toolColor,
-      ChatPalette palette) {
-    // The compact view of a call is what it was and which files it is about.
-    // Everything below - the labelled arguments, the command, the diff halves,
-    // the output - is what that mode exists to leave out.
+  Widget _buildTool(PiTool tool, Color toolColor, ChatPalette palette) {
     if (compact) {
-      final call = _compactToolCall(tool, toolColor, palette);
-      // An image is not one of the things the compact view keeps off the screen.
-      // What that mode hides is the mechanics of a call - its arguments, its
-      // diff, its output - and a picture the agent made is neither of those:
-      // it is the thing the user asked for. Hiding it would make the mode
-      // report that a call happened instead of what it produced.
-      if (tool.images.isEmpty) return call;
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [call, ..._toolImages(tool, palette)],
+      return _ToolStepLine(
+        // Keyed by the call, so an opened step stays open while the reply it is
+        // in keeps streaming and its body is rebuilt around it.
+        key: tool.id.isEmpty ? null : ValueKey(tool.id),
+        tool: tool,
+        palette: palette,
+        fontScale: fontScale,
+        // An image is not one of the things the short view keeps off the screen.
+        // What it folds away is the mechanics of a call - its arguments, its
+        // diff, its output - and a picture the agent made is the thing the user
+        // asked for.
+        images: _toolImages(tool, palette),
+        detail: () => _toolCard(palette, [
+          ..._buildToolArgs(tool, palette),
+          ..._toolOutput(tool, palette),
+        ]),
       );
     }
 
-    final args = _buildToolArgs(tool, palette);
-
-    return Container(
-      margin: const EdgeInsets.only(top: 6),
-      padding: const EdgeInsets.all(8),
-      decoration: BoxDecoration(
-        color: palette.toolCard,
-        border: Border.all(color: palette.cardBorder.withValues(alpha: 0.6)),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+    return _toolCard(palette, [
+      Row(
         children: [
-          Row(
-            children: [
-              Icon(Icons.build, size: 14, color: toolColor),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  tool.name,
-                  style: TextStyle(
-                    fontSize: _font(12),
-                    fontWeight: FontWeight.bold,
-                    color: toolColor,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          ...args,
-          // Before the text half of the result. A tool that returns an image
-          // returns the thing that was asked for; the text beside it is the note
-          // on it - for a `codemode` script, the wall of script output that ends
-          // with the path the image was saved to.
-          ..._toolImages(tool, palette),
-          if (tool.result != null && tool.result!.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // The other half of the exchange, named the way the half above
-                  // it is. Without a label the block under a command is just
-                  // more text in the card, and "what it ran" and "what came
-                  // back" read as one undifferentiated blob.
-                  _toolLabel('output', palette),
-                  const SizedBox(height: 3),
-                  _buildToolResult(tool, palette),
-                ],
+          Icon(Icons.build, size: 14, color: toolColor),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              tool.name,
+              style: TextStyle(
+                fontSize: _font(12),
+                fontWeight: FontWeight.bold,
+                color: toolColor,
               ),
             ),
+          ),
         ],
       ),
-    );
+      ..._buildToolArgs(tool, palette),
+      // Before the text half of the result. A tool that returns an image
+      // returns the thing that was asked for; the text beside it is the note
+      // on it - for a `codemode` script, the wall of script output that ends
+      // with the path the image was saved to.
+      ..._toolImages(tool, palette),
+      ..._toolOutput(tool, palette),
+    ]);
+  }
+
+  Widget _toolCard(ChatPalette palette, List<Widget> children) => Container(
+        width: double.infinity,
+        margin: const EdgeInsets.only(top: 6),
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(
+          color: palette.toolCard,
+          border: Border.all(color: palette.cardBorder.withValues(alpha: 0.6)),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: children,
+        ),
+      );
+
+  /// What a call printed, named the way the arguments above it are. Without a
+  /// label the block under a command is just more text in the card, and "what it
+  /// ran" and "what came back" read as one undifferentiated blob.
+  List<Widget> _toolOutput(PiTool tool, ChatPalette palette) {
+    if (tool.result == null || tool.result!.isEmpty) return const [];
+    return [
+      Padding(
+        padding: const EdgeInsets.only(top: 6, bottom: 3),
+        child: _toolLabel('output', palette),
+      ),
+      _buildToolResult(tool, palette),
+    ];
   }
 
   /// The images a tool returned, drawn in the card that returned them.
@@ -810,263 +865,6 @@ class ChatBubble extends StatelessWidget {
         ),
       ),
     ];
-  }
-
-  /// A tool call in the compact view: what it was, and the files it names.
-  ///
-  /// Not a smaller card. A card is the shape of "here is an exchange - a command
-  /// and what it printed", and this mode keeps neither half of it; drawing one
-  /// with nothing in it would be a box around a path.
-  ///
-  /// The type is what makes a path honest to read. `read a file` and `edit a
-  /// file` are different events, and a list of paths alone would flatten them;
-  /// named, the list can include what the agent looked at as well as what it
-  /// changed. The name is in the accent that already means *Pi did this*, the
-  /// paths in `ChatPalette.fileLine` - the quiet text of this app measured
-  /// against the bubble it is drawn on, since there is no card between them.
-  ///
-  /// A call that names no file - a shell command, a search - is shown by what
-  /// it ran and what it printed, shortened. See `_compactCallPreview`.
-  ///
-  /// One text run per line, name and path as spans of it, rather than a `Row` of
-  /// two texts. A flex row has to split the width between them, which truncates a
-  /// path to make room for a name that needed far less, or overflows the bubble
-  /// when a tool's name is long. One run wraps where it needs to and nothing is
-  /// cut off - and the whole line is one thing to select.
-  Widget _compactToolCall(PiTool tool, Color toolColor, ChatPalette palette) {
-    // A shell call is never asked "which file did it touch" - what a build or a
-    // `git status` changes is not knowable from its arguments, and the mode does
-    // not invent it. It gets the preview instead.
-    final files =
-        isShellTool(tool.name) ? const <String>[] : affectedFilesOf(tool);
-    if (files.isEmpty) return _compactCallPreview(tool, toolColor, palette);
-    // A call with no file is still one line: its type.
-    final lineCount = files.isEmpty ? 1 : files.length;
-
-    final nameSpan = TextSpan(
-      text: '${tool.name}  ',
-      style: TextStyle(
-        fontSize: _font(11.5),
-        fontWeight: FontWeight.w700,
-        color: toolColor,
-      ),
-    );
-    final pathStyle = TextStyle(
-      fontFamily: 'JetBrainsMono',
-      fontSize: _font(11.5),
-      color: palette.fileLine,
-    );
-
-    return Padding(
-      padding: const EdgeInsets.only(top: 3),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          for (var i = 0; i < lineCount; i++)
-            Padding(
-              // Continuation paths line up under the first one rather than under
-              // the name, so a multi-file call reads as one call.
-              padding: EdgeInsets.only(top: i == 0 ? 0 : 1, left: i == 0 ? 0 : 8),
-              child: Text.rich(TextSpan(children: [
-                if (i == 0) nameSpan,
-                if (i < files.length)
-                  TextSpan(text: files[i], style: pathStyle),
-              ])),
-            ),
-        ],
-      ),
-    );
-  }
-
-  /// A call that names no file - a shell command, a search - shows a short
-  /// slice of what it ran and what it printed, three lines of each.
-  ///
-  /// Its type alone was the honest answer and the useless one at the same time:
-  /// a bar that says a command ran tells you nothing about whether it worked,
-  /// which is the thing a person glancing at a compact chat is checking. A
-  /// preview is the compromise - the first line or two of a command is the
-  /// command, and the first lines of an output are where success and failure
-  /// both live.
-  ///
-  /// The cut is said out loud (`… 14 more lines`) because a preview that does
-  /// not say it was cut is a record the reader has to distrust wholesale.
-  /// What is hidden is also how you know to switch the mode off.
-  ///
-  /// The two halves keep the colours the full card gives them: the command in
-  /// the quiet text of a bubble, the output in the green that means *this is
-  /// what came back*. That one is a signal, and a compact view is not a reason
-  /// for a signal to stop meaning anything.
-  Widget _compactCallPreview(
-      PiTool tool, Color toolColor, ChatPalette palette) {
-    final input = _foldLines(callTextOf(tool), _compactPreviewLines);
-    final result = _foldLines(tool.result ?? '', _compactPreviewLines);
-
-    final nameSpan = TextSpan(
-      text: '${tool.name}  ',
-      style: TextStyle(
-        fontSize: _font(11.5),
-        fontWeight: FontWeight.w700,
-        color: toolColor,
-      ),
-    );
-    final mono = TextStyle(
-      fontFamily: 'JetBrainsMono',
-      fontSize: _font(11),
-      color: palette.fileLine,
-    );
-    final outputStyle = TextStyle(
-      fontFamily: 'JetBrainsMono',
-      fontSize: _font(11),
-      color: palette.outputPreview,
-    );
-
-    return Padding(
-      padding: const EdgeInsets.only(top: 3),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          ..._previewBlock(
-            lines: input.lines,
-            hidden: input.hidden,
-            style: mono,
-            palette: palette,
-            leading: nameSpan,
-          ),
-          if (result.lines.isNotEmpty) ...[
-            Padding(
-              padding: const EdgeInsets.only(left: 8, top: 3),
-              child: _toolLabel('output', palette),
-            ),
-            ..._previewBlock(
-              lines: result.lines,
-              hidden: result.hidden,
-              style: outputStyle,
-              palette: palette,
-              indentFirst: true,
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  /// The lines of a compact preview, one text run each, continuation lines
-  /// indented under the first so a multi-line command reads as one command.
-  ///
-  /// `leading` rides on the first line - the call type in front of the command -
-  /// and the cut marker closes whichever block was cut.
-  List<Widget> _previewBlock({
-    required List<String> lines,
-    required int hidden,
-    required TextStyle style,
-    required ChatPalette palette,
-    InlineSpan? leading,
-    bool indentFirst = false,
-  }) {
-    if (lines.isEmpty) return const [];
-    // The cut marker is part of this line, and this line is drawn on the
-    // reply — `fileLine` is the quiet colour measured there.
-    final cut = TextStyle(fontSize: _font(10), color: palette.fileLine);
-    return [
-      for (var i = 0; i < lines.length; i++)
-        Padding(
-          padding:
-              EdgeInsets.only(top: i == 0 ? 0 : 1, left: (i == 0 && !indentFirst) ? 0 : 8),
-          child: Text.rich(TextSpan(children: [
-            if (i == 0 && leading != null) leading,
-            TextSpan(text: lines[i], style: style),
-            if (i == lines.length - 1 && hidden > 0)
-              TextSpan(
-                text: ' … $hidden more ${hidden == 1 ? 'line' : 'lines'}',
-                style: cut,
-              ),
-          ])),
-        ),
-    ];
-  }
-
-  /// The files a call names as the ones it is about.
-  ///
-  /// The path arguments are the honest answer for `edit`, `write` and the rest
-  /// of them. A patch is the one case where the file is inside the text rather
-  /// than beside it - `apply_patch` carries the patch and nothing else - so its
-  /// own header lines are read for the paths they name.
-  ///
-  /// Public and static, like `isShellTool`, because "which file did this call
-  /// touch" is a question about the wire format and should be testable without a
-  /// widget tree.
-  static List<String> affectedFilesOf(PiTool tool) {
-    final found = <String>[];
-    void add(Object? value) {
-      if (value is! String) return;
-      final path = value.trim();
-      if (path.isEmpty || found.contains(path)) return;
-      found.add(path);
-    }
-
-    for (final key in _pathArgs) {
-      add(tool.arguments[key]);
-    }
-
-    const patchTools = {'apply_patch', 'patch'};
-    if (patchTools.contains(tool.name.toLowerCase())) {
-      for (final value in tool.arguments.values) {
-        if (value is! String) continue;
-        for (final match in _patchFileLine.allMatches(value)) {
-          add(match.group(1));
-        }
-      }
-    }
-
-    return found;
-  }
-
-  /// How much of a command, and of what it printed, the compact view keeps.
-  ///
-  /// Three lines is where both halves of an exchange actually live: a command
-  /// fits in a line or two, and a build says it worked - or says why it did not
-  /// - in its first lines. More than this is the full view, one switch away.
-  static const int _compactPreviewLines = 3;
-
-  /// The first lines of a block of text, and how many there were altogether.
-  ///
-  /// Blank lines go: a preview of a log that keeps its blank ones spends its
-  /// three lines on nothing. `hidden` is what the `… 14 more lines` marker is
-  /// made of - a preview that does not say it was cut is a record the reader
-  /// has to distrust wholesale.
-  static ({List<String> lines, int hidden}) _foldLines(
-      String text, int limit) {
-    final all = <String>[
-      for (final line in text.split('\n'))
-        if (line.trim().isNotEmpty) line.trimRight(),
-    ];
-    if (all.length <= limit) return (lines: all, hidden: 0);
-    return (lines: all.take(limit).toList(), hidden: all.length - limit);
-  }
-
-  /// What a call ran, as opposed to which files it names.
-  ///
-  /// The command first when the call has one, because that is the half worth
-  /// reading first; the rest of its text after it. Paths are left out - a call
-  /// that names files is rendered by `_compactToolCall`, which shows them as
-  /// paths rather than as a line of text.
-  ///
-  /// Public and static like `affectedFilesOf`: it is a question about the wire
-  /// format, and a preview of the wrong argument is the kind of wrong that is
-  /// only visible in the widget.
-  static String callTextOf(PiTool tool) {
-    const commandArgs = {'command', 'cmd', 'script', 'shell', 'code'};
-    final commands = <String>[];
-    final rest = <String>[];
-    for (final entry in tool.arguments.entries) {
-      if (_pathArgs.contains(entry.key)) continue;
-      final value = entry.value;
-      if (value is! String) continue;
-      final text = value.trim();
-      if (text.isEmpty) continue;
-      (commandArgs.contains(entry.key) ? commands : rest).add(text);
-    }
-    return [...commands, ...rest].join('\n');
   }
 
   /// A tool call's arguments, drawn as arguments.
@@ -1173,25 +971,6 @@ class ChatBubble extends StatelessWidget {
     return blocks;
   }
 
-  /// A tool whose arguments *are* the file's text, so its result is a saying
-  /// about the file rather than content.
-  ///
-  /// By name, and by shape: a tool that carries an edit pair is an edit whatever
-  /// it is called.
-  static bool isEditTool(PiTool tool) {
-    const names = {
-      'edit',
-      'multiedit',
-      'write',
-      'create',
-      'str_replace',
-      'search_replace',
-      'apply_patch',
-    };
-    if (names.contains(tool.name)) return true;
-    return tool.arguments.keys.any((k) => _textArgs.containsKey(k));
-  }
-
   static bool _isEditList(Object? value) =>
       value is List && value.isNotEmpty && value.every((e) => e is Map);
 
@@ -1217,7 +996,7 @@ class ChatBubble extends StatelessWidget {
   /// moved said twice - in the label, and on the edge of the block so it is
   /// still said while you are reading the text rather than above it.
   ///
-  /// Long text is folded, and said to be folded: see `_FoldedText`.
+  /// Long text is folded, and said to be folded: see `DiffBlock`.
   Widget _textArgBlock(String key, String value, _Diff direction,
       String? language, ChatPalette palette) {
     final signal =
@@ -1232,7 +1011,7 @@ class ChatBubble extends StatelessWidget {
         children: [
           _toolLabel('${direction.sign} $key', palette, color: signal),
           const SizedBox(height: 3),
-          _FoldedText(
+          DiffBlock(
             source: value,
             language: language,
             palette: palette,
@@ -1252,7 +1031,7 @@ class ChatBubble extends StatelessWidget {
   /// coloured by a Dart grammar. A document is `plaintext` on purpose: the file
   /// viewer's own rule, so an edit to a README is not coloured by a guess.
   String? _languageOfTool(PiTool tool) {
-    for (final key in _pathArgs) {
+    for (final key in toolPathArgs) {
       final value = tool.arguments[key];
       if (value is String && value.isNotEmpty) {
         return isProsePath(value) ? 'plaintext' : languageForPath(value);
@@ -1304,29 +1083,6 @@ class ChatBubble extends StatelessWidget {
     if (before == null) return '';
     if (after == null) return '${formatTokens(before)} replaced';
     return '${formatTokens(before)} \u2192 ${formatTokens(after)}';
-  }
-
-  /// A tool whose arguments are a command line.
-  ///
-  /// Pi's is `bash`. The rest are the same thing said differently by whatever is
-  /// driving the agent, and it is the arguments that matter - they are a shell
-  /// command line whatever it was called.
-  ///
-  /// Public, and static, so the name mapping is testable without a widget tree.
-  static bool isShellTool(String name) {
-    const names = {
-      'bash',
-      'shell',
-      'sh',
-      'zsh',
-      'exec',
-      'execute',
-      'run',
-      'run_command',
-      'terminal',
-      'command',
-    };
-    return names.contains(name.toLowerCase());
   }
 
   /// A tool's result.
@@ -1633,10 +1389,20 @@ class _ProcessingGlow extends StatefulWidget {
   /// True only for the reply currently being streamed.
   final bool active;
 
+  /// The bubble's own corners, so the glow is its outline and not a rectangle
+  /// drawn around it.
+  final BorderRadius borderRadius;
+
+  /// The live part of a run hangs off the finished part above it, and a halo
+  /// painted over that would be a smudge across text someone is reading.
+  final bool joinsPrevious;
+
   const _ProcessingGlow({
     required this.child,
     required this.color,
     required this.active,
+    required this.borderRadius,
+    required this.joinsPrevious,
   });
 
   @override
@@ -1692,11 +1458,9 @@ class _ProcessingGlowState extends State<_ProcessingGlow>
         // One curve driving spread, blur and opacity together, so the halo
         // breathes as a single thing rather than three values drifting apart.
         final t = Curves.easeInOut.transform(controller.value);
-        return Container(
-          // The bubble's own corner radius, so the glow is its outline and not
-          // a rectangle drawn around it.
+        final glow = Container(
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: widget.borderRadius,
             boxShadow: [
               BoxShadow(
                 color: widget.color.withValues(alpha: 0.10 + 0.22 * t),
@@ -1707,23 +1471,155 @@ class _ProcessingGlowState extends State<_ProcessingGlow>
           ),
           child: child,
         );
+        return widget.joinsPrevious
+            ? ClipRect(clipper: const _BelowTopEdge(), child: glow)
+            : glow;
       },
     );
   }
 }
 
-/// A diff block is rounded on the side away from its bar and square against it.
-const BorderRadius _diffRadius = BorderRadius.only(
-  topRight: Radius.circular(6),
-  bottomRight: Radius.circular(6),
-);
+/// Everything except what is above the box - less the pixel that closes the
+/// seam between two segments.
+class _BelowTopEdge extends CustomClipper<Rect> {
+  const _BelowTopEdge();
 
-/// How many lines of a tool call's text are shown before the rest is offered.
+  @override
+  Rect getClip(Size size) =>
+      Rect.fromLTRB(-60, -1, size.width + 60, size.height + 60);
+
+  @override
+  bool shouldReclip(_BelowTopEdge oldClipper) => false;
+}
+
+/// One tool call as a line of the reply: what it did, and to what.
 ///
-/// Long enough to see what a change *is* - the shape of a diff is in its first
-/// few lines - and short enough that a `write` of a 400-line file does not push
-/// the rest of the conversation off a phone screen while you read it.
-const int _previewLines = 12;
+/// A tap opens the call in full - its arguments, its diff, what it printed - so
+/// the line can afford to be one line. What the line itself has to answer is
+/// whether the call *worked*, because that is what a person scanning a run is
+/// checking: a failed one says so without being opened.
+///
+/// Its open state lives here, so like a folded diff it closes again once the
+/// message has been scrolled well out of view.
+class _ToolStepLine extends StatefulWidget {
+  const _ToolStepLine({
+    super.key,
+    required this.tool,
+    required this.palette,
+    required this.fontScale,
+    required this.images,
+    required this.detail,
+  });
+
+  final PiTool tool;
+  final ChatPalette palette;
+  final double fontScale;
+  final List<Widget> images;
+
+  /// Built only when the step is open: a run is mostly steps nobody opens, and
+  /// highlighting a file's worth of code for each would be the cost of the full
+  /// view without its use.
+  final Widget Function() detail;
+
+  @override
+  State<_ToolStepLine> createState() => _ToolStepLineState();
+}
+
+class _ToolStepLineState extends State<_ToolStepLine> {
+  bool _open = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = widget.palette;
+    final step = describeStep(widget.tool);
+    final failed = toolFailed(widget.tool);
+    final edits = editsOf([widget.tool]);
+    final added = edits.fold(0, (sum, e) => sum + e.added);
+    final removed = edits.fold(0, (sum, e) => sum + e.removed);
+    final size = 12.5 * widget.fontScale;
+    final quiet = palette.fileLine;
+
+    TextStyle count(Color color) => TextStyle(
+        fontFamily: 'JetBrainsMono',
+        fontSize: 12 * widget.fontScale,
+        fontWeight: FontWeight.w700,
+        color: color);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Semantics(
+          button: true,
+          expanded: _open,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(6),
+            onTap: () => setState(() => _open = !_open),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 32),
+              child: Row(
+                children: [
+                  Icon(
+                    failed
+                        ? Icons.error_outline
+                        : TurnStatusRow.iconFor(step.kind),
+                    size: 16,
+                    color: failed ? palette.error : quiet,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text.rich(
+                      TextSpan(children: [
+                        TextSpan(
+                            text: step.verb,
+                            style: TextStyle(fontSize: size, color: quiet)),
+                        if (step.target.isNotEmpty)
+                          TextSpan(
+                            text: ' ${step.target}',
+                            style: TextStyle(
+                              fontFamily: 'JetBrainsMono',
+                              fontSize: size - 0.5,
+                              color: palette.assistantBody,
+                            ),
+                          ),
+                      ]),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  if (failed) ...[
+                    const SizedBox(width: 8),
+                    Text('failed',
+                        style: TextStyle(
+                            fontSize: size,
+                            fontWeight: FontWeight.w600,
+                            color: palette.error)),
+                  ],
+                  if (added > 0) ...[
+                    const SizedBox(width: 8),
+                    Text('+$added', style: count(palette.addedOnBubble)),
+                  ],
+                  if (removed > 0) ...[
+                    const SizedBox(width: 8),
+                    Text('\u2212$removed', style: count(palette.removedOnBubble)),
+                  ],
+                  const SizedBox(width: 4),
+                  Icon(_open ? Icons.expand_less : Icons.expand_more,
+                      size: 16, color: quiet),
+                ],
+              ),
+            ),
+          ),
+        ),
+        ...widget.images,
+        if (_open)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: widget.detail(),
+          ),
+      ],
+    );
+  }
+}
 
 /// How much of a compaction summary is open by default.
 ///
@@ -1732,102 +1628,9 @@ const int _previewLines = 12;
 /// keep a hundred-line document from being the tallest thing on the phone.
 const int _compactionPreviewLines = 6;
 
-/// A block of a tool call's text, folded when it is long.
-///
-/// The card's job is to say what changed. A whole file's worth of text in it says
-/// that worse than the first dozen lines and a number do: you have to scroll the
-/// card to find out how big the change was, and the rest of the chat is off
-/// screen while you do. The count is in the control before you tap it, because
-/// how much you are about to open is the question you ask first.
-///
-/// The bar is a border on a wrapper rather than a column in a Row: a Row with
-/// `CrossAxisAlignment.stretch` inside a Column is asked for a height it is never
-/// given, and the whole card fails to lay out.
-class _FoldedText extends StatefulWidget {
-  const _FoldedText({
-    required this.source,
-    required this.language,
-    required this.palette,
-    required this.signal,
-    required this.background,
-    required this.fontScale,
-  });
-
-  final String source;
-  final String? language;
-  final ChatPalette palette;
-  final Color signal;
-  final Color background;
-  final double fontScale;
-
-  @override
-  State<_FoldedText> createState() => _FoldedTextState();
-}
-
-class _FoldedTextState extends State<_FoldedText> {
-  bool _open = false;
-
-  double _font(double base) => base * widget.fontScale;
-
-  @override
-  Widget build(BuildContext context) {
-    final lines = widget.source.split('\n');
-    final long = lines.length > _previewLines;
-
-    // Square against the bar, rounded on the other side: the bar is the block's
-    // edge, not a separate thing standing next to it.
-    final block = Container(
-      decoration: BoxDecoration(
-        border: Border(left: BorderSide(color: widget.signal, width: 3)),
-        borderRadius: _diffRadius,
-      ),
-      child: HighlightedCode(
-        long && !_open ? lines.take(_previewLines).join('\n') : widget.source,
-        language: widget.language,
-        isDark: widget.palette.isDark,
-        textStyle: TextStyle(
-          fontFamily: 'JetBrainsMono',
-          fontSize: _font(12),
-          color: widget.palette.codeForeground,
-        ),
-        background: widget.background,
-        borderRadius: _diffRadius,
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-      ),
-    );
-
-    if (!long) return block;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        block,
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton(
-            onPressed: () => setState(() => _open = !_open),
-            style: TextButton.styleFrom(
-              // The scheme's link colour: this is the one thing in the card that
-              // asks you to do something.
-              foregroundColor: widget.palette.link,
-              visualDensity: VisualDensity.compact,
-              padding: const EdgeInsets.symmetric(horizontal: 2),
-              textStyle: TextStyle(
-                  fontSize: _font(11.5), fontWeight: FontWeight.w600),
-            ),
-            child: Text(_open
-                ? 'show the first $_previewLines lines'
-                : 'show all ${lines.length} lines'),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
 /// The summary Pi wrote for the conversation it just replaced, folded.
 ///
-/// The fold is the same shape as `_FoldedText` for the same reason, with its own
+/// The fold is the same shape as `DiffBlock` for the same reason, with its own
 /// budget: a real summary is a hundred-plus lines of everything the agent read,
 /// which is worth having here and is not worth a screen of it. How much is hidden
 /// is in the control before the tap, because a record that does not say it was
@@ -1953,22 +1756,3 @@ const List<_DiffSlot> _diffSlots = [
   _DiffSlot('oldText', _Diff.removed),
   _DiffSlot('newText', _Diff.added),
 ];
-
-/// The argument names that mean "the file this is about", which is the only
-/// honest way to know what language its text is written in.
-const List<String> _pathArgs = [
-  'path',
-  'file_path',
-  'filePath',
-  'filename',
-  'file',
-];
-
-/// A patch's own saying of which file it is about.
-///
-/// `*** Add File:` / `*** Update File:` / `*** Delete File:` is how a patch
-/// names them, and `apply_patch` is a call whose arguments are the patch and no
-/// path - so the file has to be read out of the text to be reported at all.
-final RegExp _patchFileLine = RegExp(
-    r'^\s*\*\*\*\s*(?:Add|Update|Delete|Move)\s+File:\s*(.+?)\s*$',
-    multiLine: true);

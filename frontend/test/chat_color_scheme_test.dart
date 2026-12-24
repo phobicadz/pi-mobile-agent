@@ -132,18 +132,17 @@ void main() {
   /// Found from something inside the bubble rather than by its own type: the
   /// chat holds one container per message and a test wants *this message's*.
   Color bubbleColor(WidgetTester tester, Finder insideBubble) {
-    final container = tester.widget<AnimatedContainer>(find
+    final container = tester.widget<Container>(find
         .ancestor(
           of: insideBubble,
-          matching: find.byType(AnimatedContainer),
+          matching: find.byWidgetPredicate((w) =>
+              w is Container &&
+              w.constraints != null &&
+              w.decoration is BoxDecoration),
         )
         .first);
     return (container.decoration as BoxDecoration).color!;
   }
-
-  /// The `Finder` for a bubble's "Pi" label.
-  Finder piLabel() =>
-      find.descendant(of: find.byType(ChatList), matching: find.text('Pi'));
 
   Color userBubbleColor(WidgetTester tester) => bubbleColor(
       tester,
@@ -151,12 +150,10 @@ void main() {
           of: find.byType(ChatList), matching: find.text(userText)));
 
   Color assistantBubbleColor(WidgetTester tester) =>
-      bubbleColor(tester, piLabel());
-
-  /// The colour the "Pi" label is drawn in - the accent of a reply, which is
-  /// what tells Pi's bubbles apart from yours at a glance.
-  Color assistantAccent(WidgetTester tester) =>
-      tester.widgetList<Text>(piLabel()).first.style!.color!;
+      bubbleColor(
+          tester,
+          find.descendant(
+              of: find.byType(ChatList), matching: find.text(assistantText)));
 
   Future<void> settleThemeChange(WidgetTester tester) async {
     // MaterialApp animates from one theme into the other, so the frame right
@@ -195,7 +192,6 @@ void main() {
     expect(chatTextColor(tester, userText), scheme.onPrimaryContainer);
     expect(assistantBubbleColor(tester), scheme.surfaceContainerHigh);
     expect(chatTextColor(tester, assistantText), scheme.onSurface);
-    expect(assistantAccent(tester), scheme.tertiary);
 
     appearance.dispose();
   });
@@ -208,7 +204,6 @@ void main() {
     final before = {
       'userBubble': userBubbleColor(tester),
       'userText': chatTextColor(tester, userText),
-      'accent': assistantAccent(tester),
     };
 
     await openAppMenu(tester);
@@ -226,12 +221,10 @@ void main() {
     final after = schemeOf(tester);
     expect(userBubbleColor(tester), after.primaryContainer);
     expect(chatTextColor(tester, userText), after.onPrimaryContainer);
-    expect(assistantAccent(tester), after.tertiary);
 
     expect(before['userBubble'], isNot(after.primaryContainer),
         reason: 'a setting the chat ignores is a setting half applied');
     expect(before['userText'], isNot(after.onPrimaryContainer));
-    expect(before['accent'], isNot(after.tertiary));
 
     // Same message content, new colours. The rendered bodies are cached per
     // message, so a cache keyed on content and brightness alone would still be
@@ -270,7 +263,7 @@ void main() {
     expect(scheme.surface, Dracula.background);
     expect(assistantBubbleColor(tester), Dracula.surfaceHigh);
     expect(chatTextColor(tester, assistantText), Dracula.foreground);
-    expect(assistantAccent(tester), Dracula.pink,
+    expect(scheme.tertiary, Dracula.pink,
         reason: 'the accent a generated scheme would have derived by hue rotation '
             'is not a colour Dracula has');
     expect(userBubbleColor(tester), isNot(Dracula.surfaceHigh),
@@ -301,18 +294,6 @@ void main() {
     await settleThemeChange(tester);
 
     final scheme = schemeOf(tester);
-
-    // The box the picker is built in is always on screen.
-    final box = tester.widget<Container>(find
-        .ancestor(
-          of: find.byType(DropdownButton<String>),
-          matching: find.byType(Container),
-        )
-        .first);
-    final border = (box.decoration as BoxDecoration).border as Border;
-    expect(border.top.color, scheme.outlineVariant,
-        reason: 'the hairline around the picker was a fixed light grey, which '
-            'is a bright line across a dark app');
 
     // The rows only exist once the menu is open - a closed dropdown renders the
     // selected item, and here nothing is selected.
@@ -414,18 +395,10 @@ void main() {
       appearance.setColorScheme(scheme);
       await settleThemeChange(tester);
 
-      final active = schemeOf(tester);
-      expect(assistantAccent(tester), active.tertiary);
-      expect(
-          assistantAccent(tester),
-          isNot(active.primary),
-          reason: '"Pi" and "You" are told apart by hue. A scheme that made '
-              'them the same colour would cost the chat its only visual '
-              'distinction - ${scheme.name} is the one to check it in.');
       expect(
           userBubbleColor(tester),
           isNot(assistantBubbleColor(tester)),
-          reason: 'the bubbles have to stay tellable apart too, in '
+          reason: 'whose message it is is said by side and by colour, in '
               '${scheme.name}');
     }
 

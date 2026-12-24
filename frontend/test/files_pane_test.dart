@@ -7,15 +7,23 @@ import 'package:pi_mobile_agent/providers/appearance_controller.dart';
 import 'package:pi_mobile_agent/providers/pi_view_model.dart';
 import 'package:pi_mobile_agent/screens/home_screen.dart';
 import 'package:pi_mobile_agent/services/pi_service.dart';
-import 'package:pi_mobile_agent/widgets/file_browser.dart';
 import 'package:provider/provider.dart';
 
-/// A backend with a directory to browse, so the sheet the folder opens has
-/// something real in it.
+import 'support/app_menu.dart';
+
+/// A backend with a directory to browse, so the pane has something real in it.
 class _BrowseService extends PiService {
   final StreamController<PiState> _states = StreamController<PiState>.broadcast();
 
   String cwd = '/home/adam/project';
+  final List<String?> listed = [];
+
+  @override
+  Future<String> setWorkingDirectory(String path) async {
+    cwd = path;
+    pushState();
+    return path;
+  }
 
   @override
   Stream<PiState> get stateUpdates => _states.stream;
@@ -46,11 +54,12 @@ class _BrowseService extends PiService {
 
   @override
   Future<FileListing> listFiles({String? path}) async {
+    listed.add(path);
     final target = path ?? cwd;
     return FileListing(
       path: target,
       parent: '/home/adam',
-      current: target,
+      current: cwd,
       cwdDisplay: '~/project',
       roots: [
         DirEntry(name: 'adam', path: '/home/adam', isDirectory: true),
@@ -101,53 +110,64 @@ void main() {
     await settle(tester);
   }
 
-  testWidgets('the folder in the bar opens the file browser', (tester) async {
-    final service = _BrowseService();
-    await pumpHome(tester, service);
-    service.pushState();
-    await settle(tester);
-
-    expect(find.byType(FileBrowser), findsNothing);
-
-    await tester.tap(find.text('project'));
-    await settle(tester);
-
-    expect(find.byType(FileBrowser), findsOneWidget,
-        reason: 'the bar already says which directory this is, so it should be '
-            'the thing that changes it rather than a label that sends you to a '
-            'menu to change it');
-    expect(find.text('src'), findsOneWidget,
-        reason: 'and it has to open on the directory being shown, not somewhere else');
-  });
-
-  testWidgets('the folder in the bar is a control, not just text',
+  testWidgets('the pane opens on the directory Pi works in, when asked for',
       (tester) async {
     final service = _BrowseService();
     await pumpHome(tester, service);
     service.pushState();
     await settle(tester);
 
-    // The bar holds other InkWells - the menu button among them - so this is
-    // found from the folder it is supposed to wrap.
-    final inkWell = tester.widget<InkWell>(
-      find.ancestor(
-        of: find.byIcon(Icons.folder_open),
-        matching: find.byType(InkWell),
-      ),
-    );
-    expect(inkWell.onTap, isNotNull,
-        reason: 'a tappable-looking name that does nothing is worse than plain '
-            'text, because it is pressed and nothing happens');
+    expect(service.listed, isEmpty,
+        reason: 'nobody has looked at the files yet, so nobody has asked for '
+            'them');
+
+    await openTab(tester, 'Files');
+
+    expect(find.byTooltip('/home/adam/project'), findsOneWidget);
+    expect(find.text('src'), findsOneWidget);
+    expect(find.text('Pi is working in this folder'), findsOneWidget);
+    expect(find.text('Set as working directory'), findsNothing,
+        reason: 'it already is');
   });
 
-  testWidgets('the full path is still what the folder explains', (tester) async {
+  testWidgets('another folder can be made the working directory',
+      (tester) async {
     final service = _BrowseService();
     await pumpHome(tester, service);
     service.pushState();
     await settle(tester);
+    await openTab(tester, 'Files');
 
-    expect(find.byTooltip('/home/adam/project'), findsOneWidget,
-        reason: 'the bar shortens the path because it has no room for it, so the '
-            'tooltip is the only place the real directory is written out');
+    await tester.tap(find.text('src'));
+    await settle(tester);
+    await tester.tap(find.text('Set as working directory'));
+    await settle(tester);
+
+    expect(service.cwd, '/home/adam/project/src');
+    expect(find.byType(TextField), findsOneWidget,
+        reason: 'moving Pi starts a fresh conversation there, so the chat is '
+            'what comes next');
+
+    await openTab(tester, 'Files');
+    expect(find.byTooltip('/home/adam/project/src'), findsOneWidget);
+    expect(find.text('Pi is working in this folder'), findsOneWidget);
+  });
+
+  testWidgets('coming back to the pane lists the same folder again',
+      (tester) async {
+    final service = _BrowseService();
+    await pumpHome(tester, service);
+    service.pushState();
+    await settle(tester);
+    await openTab(tester, 'Files');
+    await tester.tap(find.text('src'));
+    await settle(tester);
+
+    await openTab(tester, 'Chat');
+    await openTab(tester, 'Files');
+
+    expect(service.listed.last, '/home/adam/project/src',
+        reason: 'Pi has probably changed something in the meantime, and the '
+            'place that was being looked at is still the one to look at');
   });
 }

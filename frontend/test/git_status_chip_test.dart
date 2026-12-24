@@ -7,8 +7,9 @@ import 'package:pi_mobile_agent/providers/appearance_controller.dart';
 import 'package:pi_mobile_agent/providers/pi_view_model.dart';
 import 'package:pi_mobile_agent/screens/home_screen.dart';
 import 'package:pi_mobile_agent/services/pi_service.dart';
-import 'package:pi_mobile_agent/widgets/git_status_chip.dart';
 import 'package:provider/provider.dart';
+
+import 'support/app_menu.dart';
 
 /// A backend that reports a git repository, so the bar has a branch to show.
 ///
@@ -84,33 +85,19 @@ void main() {
       ),
     ));
     await settle(tester);
+    if (width < 900) await openTab(tester, 'Edits');
     return viewModel;
   }
 
-  testWidgets('the branch sits at the right end of the bar', (tester) async {
+  testWidgets('the branch is named where the changes are, with what is unpushed',
+      (tester) async {
     for (final width in [390.0, 1280.0]) {
       final service = _GitService()..gitStatus = _dirty();
       await pumpHome(tester, service, width);
       service.push();
       await settle(tester);
 
-      final bar = tester.getRect(find.byType(AppBar));
-      final folder = tester.getRect(find.byIcon(Icons.folder_open));
-      final branch = tester.getRect(find.text('main'));
-      final meter = tester.getRect(find.text('20%'));
-
-      expect(branch.left, greaterThan(folder.left),
-          reason: 'the directory is the left-hand thing and the branch is the '
-              'right-hand one');
-      expect(branch.right, lessThan(meter.left),
-          reason: 'it belongs beside the other read-only indicators, not among them');
-      expect(meter.left - branch.right, lessThan(40),
-          reason: 'adjacent to them, not merely somewhere to their left');
-      expect(branch.left, greaterThan((bar.left + bar.right) / 2),
-          reason: 'on a $width-wide window the branch was measured in the middle '
-              'of the bar with half of it empty behind it: the title box is '
-              'width-limited by the AppBar, so the only place a flex reaches the '
-              'right edge is the actions');
+      expect(find.text('main, 2 ahead'), findsOneWidget, reason: 'at $width');
     }
   });
 
@@ -147,16 +134,11 @@ void main() {
     service.push();
     await settle(tester);
 
-    expect(find.byType(GitStatusChip), findsOneWidget,
-        reason: 'the chip is always in the bar; it is the state that is absent');
     expect(find.byIcon(Icons.merge_type), findsNothing);
-    expect(find.text('main'), findsNothing);
-    expect(find.text('20%'), findsOneWidget,
-        reason: 'the rest of the bar is unaffected by there being no git here');
   });
 
-  testWidgets('a long branch name is shortened, not squeezed out', (tester) async {
-    const long = 'feature/a-branch-name-long-enough-to-run-past-the-whole-bar';
+  testWidgets('a long branch name has the line to itself', (tester) async {
+    const long = 'feature/a-branch-name-long-enough-to-need-a-whole-line';
     final service = _GitService();
     service.branch = long;
     service.gitStatus = {'branch': long, 'upstream': 'origin/main'};
@@ -164,12 +146,9 @@ void main() {
     service.push();
     await settle(tester);
 
-    final branch = tester.getRect(find.text(long));
-    final meter = tester.getRect(find.text('20%'));
-
-    expect(branch.width, lessThanOrEqualTo(140),
-        reason: 'a branch name may be long; the context percentage may not be '
-            'pushed off the screen to make room for it');
-    expect(branch.right, lessThan(meter.left));
+    expect(tester.takeException(), isNull);
+    expect(tester.getSize(find.text(long)).width, greaterThan(300),
+        reason: 'it used to be cut at 140px, and the whole name was in a tooltip '
+            'a phone has no hover for');
   });
 }

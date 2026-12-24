@@ -136,28 +136,29 @@ void main() {
       expect(find.byIcon(Icons.content_copy), findsNothing);
     });
 
-    testWidgets('sits in the top-right corner, clear of the reply text',
-        (tester) async {
+    testWidgets('sits under a reply, clear of its text', (tester) async {
       await _pump(tester, _assistant('Hello world'), _FakeClipboard());
 
-      final button = find.byType(IconButton);
-      // The bubble's own box, not the ChatBubble widget: that one is an Align
-      // filling the row.
-      final bubble =
-          find.ancestor(of: button, matching: find.byType(Container)).first;
-      final bubbleRect = tester.getRect(bubble);
-      final buttonRect = tester.getRect(button);
+      final button = tester.getRect(find.byType(IconButton));
+      final text = tester.getRect(find.text('Hello world'));
+      expect(button.top, greaterThanOrEqualTo(text.bottom));
+      expect(button.right, greaterThan(text.right));
+    });
 
-      // Top-right corner, inside the bubble's 12 x 8 padding.
-      expect(buttonRect.right,
-          moreOrLessEquals(bubbleRect.right - 12, epsilon: 1));
-      expect(buttonRect.top, moreOrLessEquals(bubbleRect.top + 8, epsilon: 1));
-      // It lives in the header band, so nothing it can cover: the label stops
-      // short of it and the reply starts underneath.
-      expect(tester.getRect(find.text('Pi')).right,
-          lessThanOrEqualTo(buttonRect.left));
-      expect(tester.getTopLeft(find.text('Hello world')).dy,
-          greaterThanOrEqualTo(buttonRect.bottom));
+    testWidgets('sits beside your own message, not over it', (tester) async {
+      await _pump(
+        tester,
+        PiMessage(
+          id: 'm1',
+          role: 'user',
+          content: 'list the files',
+          timestamp: DateTime.utc(2026, 1, 1),
+        ),
+        _FakeClipboard(),
+      );
+
+      expect(tester.getRect(find.byType(IconButton)).left,
+          greaterThanOrEqualTo(tester.getRect(find.text('list the files')).right));
     });
   });
 }

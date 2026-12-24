@@ -4,6 +4,7 @@ import 'package:pi_mobile_agent/main.dart';
 import 'package:pi_mobile_agent/models/pi_models.dart';
 import 'package:pi_mobile_agent/providers/appearance_controller.dart';
 import 'package:pi_mobile_agent/services/pi_service.dart';
+import 'package:pi_mobile_agent/widgets/pane_header.dart';
 import 'package:provider/provider.dart';
 
 import 'support/app_menu.dart';
@@ -63,7 +64,7 @@ Future<void> pressThemeButton(WidgetTester tester, IconData offering) async {
 
 void main() {
   Brightness brightnessOf(WidgetTester tester) =>
-      Theme.of(tester.element(find.byType(AppBar).first)).brightness;
+      Theme.of(tester.element(find.byType(PaneHeader).first)).brightness;
 
   testWidgets('the theme button switches the whole app to dark',
       (tester) async {
@@ -105,22 +106,15 @@ void main() {
     appearance.dispose();
   });
 
-  testWidgets('the bar fits a phone now that the controls are in the menu',
-      (tester) async {
-    // Six icon buttons overflowed a 390 logical pixel bar by 29px, which is
-    // content that cannot be seen. The bar no longer carries them: it carries
-    // one control and a status dot, and there is room for both on a phone.
+  testWidgets('every place fits a phone', (tester) async {
     final appearance = await pumpApp(tester, size: const Size(390, 844));
 
-    expect(tester.takeException(), isNull,
-        reason: 'the bar has to hold the menu on a phone as well as on a desktop');
-
-    final barControls = tester
-        .widgetList<IconButton>(find.descendant(
-            of: find.byType(AppBar), matching: find.byType(IconButton)))
-        .where((b) => b.onPressed != null);
-    expect(barControls.length, 1,
-        reason: 'a bar that fits because there is nothing in it to overflow');
+    for (final tab in const ['Edits', 'Files', 'Sessions', 'Chat']) {
+      await openTab(tester, tab);
+      expect(tester.takeException(), isNull,
+          reason: '$tab has a header with controls in it, and an overflow is '
+              'content that cannot be seen');
+    }
 
     appearance.dispose();
   });

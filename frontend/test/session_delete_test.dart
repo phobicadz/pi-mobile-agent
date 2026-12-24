@@ -106,67 +106,51 @@ void main() {
     service.push();
     await settle(tester);
 
-    // This backend names the live session, so the centre of the bar shows the
-    // name, and that is what opens the picker.
-    await openSessionPicker(tester, sessionName: 'the one being had');
+    await openSessionPicker(tester);
     await settle(tester);
     return (service, viewModel);
   }
 
-  /// The delete button of the row titled [title].
-  ///
-  /// The button, not its icon: the icon is what is on screen but the thing being
-  /// switched off is the button, and a finder for the first cannot be read as one
-  /// for the second.
-  Finder deleteFor(WidgetTester tester, String title) => find.descendant(
-        of: find.ancestor(of: find.text(title), matching: find.byType(ListTile)),
-        matching: find.byIcon(Icons.delete_outline),
-      );
-
-  Finder deleteButtonFor(WidgetTester tester, String title) =>
-      find.ancestor(of: deleteFor(tester, title), matching: find.byType(IconButton));
-
-  /// A row in the picker sheet, by title. The app bar shows the live session's
-  /// name too, so "the row called X" has to be asked for inside the sheet.
-  Finder sheetRow(WidgetTester tester, String title) => find.descendant(
-      of: find.byType(BottomSheet), matching: find.text(title));
+  /// The delete item in the menu of the row titled [title], opened.
+  Future<PopupMenuItem<dynamic>> deleteItem(
+      WidgetTester tester, String title) async {
+    await openSessionMenu(tester, title);
+    return tester.widget(find.ancestor(
+      of: find.byIcon(Icons.delete_outline),
+      matching: find.byWidgetPredicate((w) => w is PopupMenuItem),
+    ));
+  }
 
   Future<void> openDeleteDialog(WidgetTester tester, String title) async {
-    await tester.tap(deleteFor(tester, title));
+    await openSessionMenu(tester, title);
+    await tester.tap(find.text('Delete'));
     await settle(tester);
   }
 
-  testWidgets('a saved session can be deleted, and the live one cannot',
+  testWidgets('a saved session can be deleted, and is offered in red',
       (tester) async {
     final (_, viewModel) = await pumpHome(tester);
 
-    expect(deleteFor(tester, 'the one that finished'), findsOneWidget);
-    expect(deleteFor(tester, 'the one being had'), findsOneWidget);
-
-    expect(
-        tester.widget<IconButton>(deleteButtonFor(tester, 'the one being had'))
-            .onPressed,
-        isNull,
-        reason: 'its file is open and still being written to, so the row says so '
-            'instead of the backend throwing at it');
+    final item = await deleteItem(tester, 'the one that finished');
+    expect(item.enabled, isTrue);
+    final icon = tester.widget<Icon>(find.byIcon(Icons.delete_outline));
+    expect(icon.color,
+        Theme.of(tester.element(find.byIcon(Icons.delete_outline))).colorScheme.error,
+        reason: 'the colour says "this one can be thrown away", which is the one '
+            'thing worth saying before someone presses it');
 
     viewModel.dispose();
   });
 
-  testWidgets('the bin is red where it can be pressed, and not where it cannot',
-      (tester) async {
+  testWidgets('the live one cannot, and says why', (tester) async {
     final (_, viewModel) = await pumpHome(tester);
 
-    final theme = Theme.of(tester.element(sheetRow(tester, 'the one that finished')));
-    final deletable =
-        tester.widget<IconButton>(deleteButtonFor(tester, 'the one that finished'));
-    final live =
-        tester.widget<IconButton>(deleteButtonFor(tester, 'the one being had'));
-
-    expect(deletable.color, theme.colorScheme.error,
-        reason: 'the colour says "this one can be thrown away", which is the one '
-            'thing worth saying before someone presses it');
-    expect(live.color, isNull,
+    final item = await deleteItem(tester, 'the one being had');
+    expect(item.enabled, isFalse,
+        reason: 'its file is open and still being written to, so the row says so '
+            'instead of the backend throwing at it');
+    expect(find.textContaining('Open now'), findsOneWidget);
+    expect(tester.widget<Icon>(find.byIcon(Icons.delete_outline)).color, isNull,
         reason: 'painting the one that cannot be deleted red too would make the '
             'colour mean nothing');
 
@@ -187,7 +171,7 @@ void main() {
     await settle(tester);
 
     expect(service.deleted, isEmpty);
-    expect(sheetRow(tester, 'the one that finished'), findsOneWidget);
+    expect(sessionRow('the one that finished'), findsOneWidget);
 
     viewModel.dispose();
   });
@@ -200,10 +184,10 @@ void main() {
     await settle(tester);
 
     expect(service.deleted, [_DeletableService.otherPath]);
-    expect(sheetRow(tester, 'the one that finished'), findsNothing,
+    expect(sessionRow('the one that finished'), findsNothing,
         reason: 'the list the person is looking at is the list on disk, not one '
             'with the row painted out locally');
-    expect(sheetRow(tester, 'the one being had'), findsOneWidget,
+    expect(sessionRow('the one being had'), findsOneWidget,
         reason: 'and only that one went');
 
     viewModel.dispose();
@@ -218,7 +202,7 @@ void main() {
     await tester.tap(find.text('Delete'));
     await settle(tester);
 
-    expect(sheetRow(tester, 'the one that finished'), findsOneWidget,
+    expect(sessionRow('the one that finished'), findsOneWidget,
         reason: 'a row that vanished on a failed delete is a session the person '
             'can no longer reach and cannot get back');
     expect(viewModel.error, contains('no such file'));

@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart'
     show kIsWeb, visibleForTesting;
 import 'package:flutter/material.dart';
 import '../services/pi_service.dart';
+import '../utils/tool_step.dart';
 import '../models/pi_models.dart';
 import '../models/turn_progress.dart';
 import '../utils/image_attachment.dart' show maxImagesPerPrompt, preparePickedImage, ImageAttachmentError;
@@ -23,6 +24,8 @@ class PiViewModel extends ChangeNotifier {
   GitStatus? _gitStatus;
   String? _sessionName;
   String? _liveSessionPath;
+  bool _refreshingSessions = false;
+  final List<PiTool> _trimmedEdits = [];
   bool _loadingDirectories = false;
   bool _isLoading = false;
   bool _loadingSessions = false;
@@ -138,6 +141,12 @@ class PiViewModel extends ChangeNotifier {
   // Getters
   PiState? get state => _state;
   List<PiMessage> get messages => _messages;
+
+  /// Every call in this conversation that edits a file, oldest first -
+  /// including the ones whose message the chat has since dropped.
+  Iterable<PiTool> get editCalls => _trimmedEdits.followedBy(
+      _messages.expand((m) => m.toolCalls).where(isEditTool));
+
   List<PiModel> get availableModels => _availableModels;
   List<PiSessionInfo> get sessions => _sessions;
   String? get workingDirectory => _workingDirectory;
@@ -485,7 +494,7 @@ class PiViewModel extends ChangeNotifier {
         final toolId = data['toolCallId'] as String? ?? '';
         final toolName = data['toolName'] as String? ?? 'tool';
         final label = _describeTool(toolName, args);
-        final kind = _kindForTool(toolName);
+        final kind = activityForTool(toolName);
         _toolLabels[toolId] = (label, kind);
         _setActivity(kind, label);
         _appendTool(PiTool(
@@ -520,6 +529,7 @@ class PiViewModel extends ChangeNotifier {
           data['toolCallId'] as String?,
           _resultText(data['result']),
           images: _imagesOfResult(data['result']),
+          isError: data['isError'] == true,
         );
         break;
 
@@ -615,7 +625,7 @@ class PiViewModel extends ChangeNotifier {
 
       case 'toolcall_start':
         final toolName = inner['toolName'] as String? ?? 'tool';
-        _setActivity(_kindForTool(toolName), 'calling $toolName');
+        _setActivity(activityForTool(toolName), 'calling $toolName');
         break;
 
       case 'toolcall_delta':
@@ -662,29 +672,6 @@ class PiViewModel extends ChangeNotifier {
     _activity = text;
   }
 
-  /// Picks the icon for a tool: a book for reading a file, a pad and pen for
-  /// writing one, a terminal for a command, a magnifier for a search.
-  static ActivityKind _kindForTool(String name) {
-    const readers = {'read', 'ls', 'list_dir', 'view', 'open', 'tail'};
-    const writers = {
-      'write',
-      'edit',
-      'multiedit',
-      'create',
-      'patch',
-      'apply_patch'
-    };
-    const commands = {'bash', 'shell', 'exec', 'run', 'process'};
-    const searches = {'grep', 'find', 'glob', 'ripgrep', 'ast_grep'};
-    const network = {'web_fetch', 'fetch', 'web_search', 'browser'};
-    if (readers.contains(name)) return ActivityKind.reading;
-    if (writers.contains(name)) return ActivityKind.editingFile;
-    if (commands.contains(name)) return ActivityKind.runningCommand;
-    if (searches.contains(name)) return ActivityKind.searching;
-    if (network.contains(name)) return ActivityKind.browsing;
-    return ActivityKind.tool;
-  }
-
   /// Counts tool output growth per call: `partialResult` is the *latest*
   /// partial result and a tool may replace it rather than extend it, so only
   /// the increase is added.
@@ -707,7 +694,7 @@ class PiViewModel extends ChangeNotifier {
       // The update repeated no arguments: keep what the start frame reported.
       _setActivity(_toolLabels[id]!.$2, _toolLabels[id]!.$1);
     } else {
-      final kind = _kindForTool(toolName);
+      final kind = activityForTool(toolName);
       _toolLabels[id] = (label, kind);
       _setActivity(kind, label);
     }
@@ -855,11 +842,12 @@ class PiViewModel extends ChangeNotifier {
   }
 
   void _finishTool(String? toolCallId, String result,
-      {List<PiImage> images = const []}) {
+      {List<PiImage> images = const [], bool isError = false}) {
     for (final message in _messages.reversed) {
       for (final tool in message.toolCalls.reversed) {
         if (toolCallId != null && tool.id == toolCallId) {
           tool.result = result;
+          tool.isError = isError;
           tool.images.addAll(images);
           _bumpMessages();
           return;
@@ -871,6 +859,7 @@ class PiViewModel extends ChangeNotifier {
       for (final tool in message.toolCalls.reversed) {
         if (tool.result == null) {
           tool.result = result;
+          tool.isError = isError;
           tool.images.addAll(images);
           _bumpMessages();
           return;
@@ -879,10 +868,22 @@ class PiViewModel extends ChangeNotifier {
     }
   }
 
+  void _clearMessages() {
+    _messages.clear();
+    _trimmedEdits.clear();
+  }
+
   void _trimMessages() {
     const maxMessages = 100;
     if (_messages.length > maxMessages) {
-      _messages.removeRange(0, _messages.length - maxMessages);
+      final dropped = _messages.length - maxMessages;
+      // Every step of a run is a message, so a long session passes this limit
+      // easily. The chat can afford to forget its oldest lines; a list of the
+      // files that changed cannot quietly leave some out.
+      for (final message in _messages.take(dropped)) {
+        _trimmedEdits.addAll(message.toolCalls.where(isEditTool));
+      }
+      _messages.removeRange(0, dropped);
     }
   }
 
@@ -1180,6 +1181,23 @@ class PiViewModel extends ChangeNotifier {
     }
   }
 
+  /// Bring the list up to date behind the person's back.
+  ///
+  /// Unlike [loadSessions] this neither spins nor clears [error]: nobody asked
+  /// for it, so it must not wipe a message they are still reading.
+  Future<void> refreshSessions() async {
+    if (_loadingSessions || _refreshingSessions) return;
+    _refreshingSessions = true;
+    try {
+      _sessions = await piService.listSessions();
+      _notifyNow();
+    } catch (_) {
+      // The list on screen stays as it was, and its refresh button still works.
+    } finally {
+      _refreshingSessions = false;
+    }
+  }
+
   /// Give a saved session a display name, and bring back the list the picker is
   /// showing.
   ///
@@ -1255,7 +1273,7 @@ class PiViewModel extends ChangeNotifier {
     _notifyNow();
     try {
       await piService.newSession();
-      _messages.clear();
+      _clearMessages();
       _streamingMessage = null;
       _bumpMessages();
       _resetRunCounters();
@@ -1344,7 +1362,7 @@ class PiViewModel extends ChangeNotifier {
       _workingDirectoryDisplay = null;
       // Pick up the backend's shortened "~/..." form for the app bar.
       await piService.refreshState();
-      _messages.clear();
+      _clearMessages();
       _streamingMessage = null;
       _bumpMessages();
       _loadingDirectories = false;
@@ -1425,7 +1443,7 @@ class PiViewModel extends ChangeNotifier {
 
   /// Rebuild the chat from messages returned by Pi after a session switch.
   void _loadHistory(List<Map<String, dynamic>> history) {
-    _messages.clear();
+    _clearMessages();
     _streamingMessage = null;
     _bumpMessages();
 
@@ -1480,6 +1498,7 @@ class PiViewModel extends ChangeNotifier {
           raw['toolCallId'] as String?,
           _resultText(raw),
           images: _imagesOfResult(raw),
+          isError: raw['isError'] == true,
         );
       }
     }

@@ -4,6 +4,7 @@ import 'package:pi_mobile_agent/models/pi_models.dart';
 import 'package:pi_mobile_agent/utils/chat_palette.dart';
 import 'package:pi_mobile_agent/utils/code_highlight.dart';
 import 'package:pi_mobile_agent/utils/dracula_scheme.dart';
+import 'package:pi_mobile_agent/utils/tool_step.dart';
 import 'package:pi_mobile_agent/widgets/chat_bubble.dart';
 
 /// A command line of the shape this app actually shows: a directory change, a
@@ -219,10 +220,10 @@ void main() {
   test('a shell tool is recognised by what its arguments are', () {
     // Pi names it `bash`; the others are the same thing said differently.
     for (final name in ['bash', 'shell', 'sh', 'run_command', 'terminal']) {
-      expect(ChatBubble.isShellTool(name), isTrue, reason: name);
+      expect(isShellTool(name), isTrue, reason: name);
     }
     for (final name in ['read', 'edit', 'write', 'grep']) {
-      expect(ChatBubble.isShellTool(name), isFalse, reason: name);
+      expect(isShellTool(name), isFalse, reason: name);
     }
   });
 }

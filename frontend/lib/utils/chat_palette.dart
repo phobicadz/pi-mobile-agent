@@ -53,7 +53,9 @@ class ChatPalette {
     required this.linkOnBubble,
     required this.userHeader,
     required this.fileLine,
-    required this.outputPreview,
+    required this.addedOnBubble,
+    required this.removedOnBubble,
+    required this.bubbleRule,
     required this.toolResult,
     required this.link,
     required this.error,
@@ -85,12 +87,15 @@ class ChatPalette {
   /// Tool output. Not derived from the scheme - see the class comment.
   final Color toolResult;
 
-  /// Tool output in the compact view, where it is drawn straight on the reply
-  /// instead of on a code block. The same green - it means the same thing, "this
-  /// is what came back" - measured against that bubble and raised only where the
-  /// bubble needs it. A signal that stops being legible has stopped meaning
-  /// anything.
-  final Color outputPreview;
+  /// The two diff colours where they are drawn straight on a reply - the
+  /// `+2 −2` beside a step - rather than on a code block. The same signals,
+  /// raised only where that bubble needs it: Dracula's red is 4.25:1 there.
+  final Color addedOnBubble;
+  final Color removedOnBubble;
+
+  /// A hairline that is visible on a reply, for the same reason [cardBorder]
+  /// exists on a card.
+  final Color bubbleRule;
 
   /// The block a piece of code is painted on inside a reply - a fenced block,
   /// a tool call's command, a tool's output - and its un-tokened text.
@@ -177,11 +182,11 @@ class ChatPalette {
   final Color linkOnCard;
   final Color linkOnBubble;
 
-  /// The "You" header on your own bubble.
+  /// The controls on your own bubble.
   ///
   /// `primary` on `primaryContainer` is the one pair the palette never measures:
   /// the accent is raised against the page it seeds from, not the container it
-  /// is drawn on, and a bold 11px label at 2.3:1 (Nord) is not readable. M3
+  /// is drawn on, and a small control at 2.3:1 (Nord) is not readable. M3
   /// already publishes the right colour for text on that container.
   final Color userHeader;
 
@@ -191,7 +196,7 @@ class ChatPalette {
   /// Hairline borders (an unreadable image's frame).
   final Color outline;
 
-  /// A file path in the compact view, where there is no card to be quiet on.
+  /// The quiet half of a step line, where there is no card to be quiet on.
   final Color fileLine;
 
   /// Inline `code` behind a paragraph, where a real code theme would be too loud.
@@ -259,11 +264,11 @@ class ChatPalette {
       // so it is the quiet token measured against that surface rather than the
       // card's, which is the same question `toolText` answers for a card.
       fileLine: legibleOn(scheme.onSurfaceVariant, assistantBubble),
-      // The green of a tool result, asked the same question `fileLine` asks for
-      // a path: what does it take to read on a reply, with no code block under
-      // it? On most schemes that is the green unchanged.
-      outputPreview:
-          legibleOn(isDark ? added : addedLight, assistantBubble),
+      addedOnBubble: legibleOn(isDark ? added : addedLight, assistantBubble),
+      removedOnBubble:
+          legibleOn(isDark ? removed : removedLight, assistantBubble),
+      bubbleRule:
+          legibleOn(scheme.outlineVariant, assistantBubble, target: 1.5),
       link: scheme.primary,
       error: scheme.error,
       outline: scheme.outlineVariant,
@@ -296,7 +301,9 @@ class ChatPalette {
         muted,
         toolCard,
         toolResult,
-        outputPreview,
+        addedOnBubble,
+        removedOnBubble,
+        bubbleRule,
         codeBackground,
         codeForeground,
         diffAdded,

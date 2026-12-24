@@ -124,10 +124,10 @@ Future<(PiViewModel, _AttachService)> pumpHome(
   return (viewModel, service);
 }
 
-FloatingActionButton attachButton(WidgetTester tester) =>
-    tester.widget<FloatingActionButton>(find.ancestor(
+IconButton attachButton(WidgetTester tester) =>
+    tester.widget<IconButton>(find.ancestor(
         of: find.byIcon(Icons.add_photo_alternate_outlined),
-        matching: find.byType(FloatingActionButton)));
+        matching: find.byType(IconButton)));
 
 void main() {
   setUpAll(() async {
@@ -224,7 +224,7 @@ void main() {
       await tester.pump();
 
       await tester.enterText(find.byType(TextField), 'what does this show?');
-      await tester.tap(find.byIcon(Icons.send));
+      await tester.tap(find.byIcon(Icons.arrow_upward));
       await tester.pump();
 
       expect(service.sent.single.length, 1);
@@ -241,7 +241,7 @@ void main() {
       await tester.pump();
 
       await tester.enterText(find.byType(TextField), 'what does this show?');
-      await tester.tap(find.byIcon(Icons.send));
+      await tester.tap(find.byIcon(Icons.arrow_upward));
       await tester.pump();
 
       // Not sent without the image, and not sent with it silently dropped:

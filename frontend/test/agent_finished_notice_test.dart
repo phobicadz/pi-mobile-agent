@@ -100,16 +100,19 @@ Future<(FinishableService, PiViewModel)> pumpHome(WidgetTester tester) async {
 Future<void> sendPromptFromField(WidgetTester tester) async {
   await tester.enterText(find.byType(TextField).first, 'do the long thing');
   await settle(tester);
-  await tester.tap(find.byIcon(Icons.send));
+  await tester.tap(find.byIcon(Icons.arrow_upward));
   await settle(tester);
 }
 
 /// Close the menu by pressing beside it, which is what a phone does.
 Future<void> closeMenu(WidgetTester tester) async {
-  await tester.tapAt(const Offset(380, 400));
+  await tester.tapAt(const Offset(10, 400));
   for (var i = 0; i < 6; i++) {
     await tester.pump(const Duration(milliseconds: 100));
   }
+  expect(find.byType(Drawer), findsNothing,
+      reason: 'a drawer still open covers the send button, and a prompt that was '
+          'never sent is never announced either');
 }
 
 void main() {

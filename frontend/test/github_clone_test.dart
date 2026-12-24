@@ -129,7 +129,7 @@ Future<void> openClonePicker(WidgetTester tester) async {
   await openFileBrowser(tester);
   expect(find.byType(FileBrowser), findsOneWidget);
 
-  await tester.tap(find.byIcon(Icons.cloud_download));
+  await tester.tap(find.byIcon(Icons.cloud_download_outlined));
   await settle(tester);
   expect(find.byType(GitHubCloneDialog), findsOneWidget);
 }
@@ -166,10 +166,10 @@ void main() {
     );
 
     expect(find.byType(GitHubCloneDialog), findsNothing);
-    expect(find.text('Location: ${CloneService.reposDir}/docker'),
+    expect(find.byTooltip('${CloneService.reposDir}/docker'),
         findsOneWidget,
         reason: 'the point of cloning a repository here is to work on it, and '
-            'the sheet is now sitting in it with "Set as working directory" '
+            'the pane is now sitting in it with "Set as working directory" '
             'one tap away');
     expect(find.text('README.md'), findsOneWidget,
         reason: 'the listing is the new directory\'s, not the parent\'s');
@@ -194,7 +194,7 @@ void main() {
     await settle(tester);
 
     expect(service.clones.single, 'someone/other -> ${CloneService.reposDir}');
-    expect(find.text('Location: ${CloneService.reposDir}/other'),
+    expect(find.byTooltip('${CloneService.reposDir}/other'),
         findsOneWidget);
 
     viewModel.dispose();
@@ -242,7 +242,7 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.text('Location: ${CloneService.reposDir}'), findsOneWidget,
+    expect(find.byTooltip(CloneService.reposDir), findsOneWidget,
         reason: 'the browser stays where it was — nothing was cloned');
 
     viewModel.dispose();

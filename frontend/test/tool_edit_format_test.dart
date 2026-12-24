@@ -6,6 +6,7 @@ import 'package:pi_mobile_agent/models/pi_models.dart';
 import 'package:pi_mobile_agent/utils/chat_palette.dart';
 import 'package:pi_mobile_agent/utils/code_highlight.dart';
 import 'package:pi_mobile_agent/utils/dracula_scheme.dart';
+import 'package:pi_mobile_agent/utils/tool_step.dart';
 import 'package:pi_mobile_agent/widgets/chat_bubble.dart';
 
 /// What an `edit` looks like coming from Pi: a path, and a list of pairs.
@@ -297,18 +298,18 @@ void main() {
 
   test('an editing tool is recognised by name and by shape', () {
     for (final name in ['edit', 'multiedit', 'write', 'create', 'str_replace']) {
-      expect(ChatBubble.isEditTool(PiTool(name: name, arguments: {'path': 'a.dart'})),
+      expect(isEditTool(PiTool(name: name, arguments: {'path': 'a.dart'})),
           isTrue,
           reason: name);
     }
     for (final name in ['bash', 'read', 'grep']) {
-      expect(ChatBubble.isEditTool(PiTool(name: name, arguments: {'path': 'a.dart'})),
+      expect(isEditTool(PiTool(name: name, arguments: {'path': 'a.dart'})),
           isFalse,
           reason: name);
     }
     // A tool that carries an edit pair is an edit whatever it is called.
     expect(
-        ChatBubble.isEditTool(
+        isEditTool(
             PiTool(name: 'some_tool', arguments: {'newText': 'x'})),
         isTrue);
   });

@@ -78,46 +78,7 @@ void main() {
     return (viewModel, service);
   }
 
-  testWidgets('the app bar opens a menu, and the menu carries new session',
-      (tester) async {
-    final (viewModel, _) = await pumpChat(tester);
-
-    // The one control on the bar: the hamburger. Top left - the leftmost thing
-    // on the screen, and level with the title.
-    final menu = find.descendant(
-      of: find.byType(AppBar),
-      matching: find.byIcon(Icons.menu),
-    );
-    expect(menu, findsOneWidget, reason: 'the menu is operated from the bar');
-    expect(tester.widget<IconButton>(
-            find.ancestor(of: menu, matching: find.byType(IconButton)))
-        .onPressed,
-        isNotNull);
-
-    final left = tester.getTopLeft(menu);
-    final titleTop = tester.getTopLeft(find.text('Pi Agent')).dy;
-    expect(left.dx, lessThan(60));
-    expect(left.dy, closeTo(titleTop, 40));
-
-    // Nothing else on the bar that does something.
-    expect(
-        tester
-            .widgetList<IconButton>(find.descendant(
-                of: find.byType(AppBar), matching: find.byType(IconButton)))
-            .where((b) => b.onPressed != null)
-            .length,
-        1,
-        reason: 'the controls are in the menu now, not crowded along the bar');
-
-    await openAppMenu(tester);
-    expect(find.text('New session'), findsOneWidget);
-    expect(tester.widget<ListTile>(menuRow(Icons.add)).onTap, isNotNull);
-
-    await tapMenuRow(tester, Icons.add);
-    expect(tester.takeException(), isNull);
-
-    viewModel.dispose();
-  });
+  Finder newButton() => find.widgetWithText(TextButton, 'New');
 
   testWidgets('tapping it starts a fresh chat in the same directory',
       (tester) async {
@@ -126,9 +87,12 @@ void main() {
     expect(viewModel.messages, isNotEmpty);
     final directoryBefore = viewModel.workingDirectory;
 
-    await openAppMenu(tester);
-    await tapMenuRow(tester, Icons.add);
+    await openTab(tester, 'Sessions');
+    await tester.tap(newButton());
     await settle(tester);
+
+    expect(find.byType(TextField), findsOneWidget,
+        reason: 'a new chat is started to write in, so it is what is on screen');
 
     expect(service.newSessionCalls, 1);
     expect(viewModel.messages, isEmpty, reason: 'a new chat starts empty');
@@ -161,14 +125,14 @@ void main() {
     await settle(tester);
     expect(viewModel.isLoading, isTrue);
 
-    await openAppMenu(tester);
+    await openTab(tester, 'Sessions');
     expect(
-        tester.widget<ListTile>(menuRow(Icons.add)).onTap,
+        tester.widget<TextButton>(newButton()).onPressed,
         isNull,
         reason: 'starting over mid-run would throw away a reply that is still '
             'being written');
 
-    await tester.tap(menuRow(Icons.add));
+    await tester.tap(newButton());
     await settle(tester);
     expect(service.newSessionCalls, isZero,
         reason: 'a closed control must not start a session');

@@ -521,6 +521,9 @@ class PiTool {
   final Map<String, dynamic> arguments;
   String? result;
 
+  /// Pi's own verdict on the call. Only meaningful once there is a [result].
+  bool isError;
+
   /// The images the tool returned.
   ///
   /// A tool result's content is text *and* image blocks, and until now the app
@@ -536,6 +539,7 @@ class PiTool {
     required this.arguments,
     this.id = '',
     this.result,
+    this.isError = false,
     List<PiImage>? images,
   }) : images = images ?? [];
 

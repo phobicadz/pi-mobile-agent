@@ -172,13 +172,16 @@ class AppearanceController extends ChangeNotifier {
   AppColorScheme _colorScheme = AppColorScheme.blue;
   int _fontLevel = 0;
   int _fileFontLevel = 0;
-  bool _compactChat = false;
+  bool _compactChat = true;
 
   ThemeMode get themeMode => _themeMode;
 
   AppColorScheme get colorScheme => _colorScheme;
 
-  /// Whether the chat shows what a tool call produced, or only what it ran.
+  /// Whether a tool call is one line that opens on tap, or drawn in full.
+  ///
+  /// On unless this browser has stored otherwise: a run is mostly steps, and the
+  /// answer is what it was for.
   ///
   /// A viewing choice, so it lives here with the others rather than in
   /// [PiViewModel]: it changes what is on this screen, not what the agent did,

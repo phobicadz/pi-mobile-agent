@@ -139,7 +139,7 @@ Get the current state of the Pi agent.
 when the session has none, which is how the app knows to show nothing rather
 than an empty label. `cwd`, `cwdDisplay`, `gitBranch` and `gitStatus` are
 injected by the backend: Pi's own RPC state has no working directory, and the
-app bar shows both the directory and the branch. See `rename_session`.
+app shows both the directory and the branch. See `rename_session`.
 
 ---
 
@@ -333,8 +333,8 @@ response.
 
 ### resume_session
 
-Load a saved session into the live Pi runtime - the app's "Resume a session"
-sheet. Session paths come from `list_sessions` (or `GET /api/sessions`).
+Load a saved session into the live Pi runtime - what tapping one in the
+app's Sessions does. Session paths come from `list_sessions` (or `GET /api/sessions`).
 
 Pi restores a session **in the directory that conversation was recorded in**, so
 resuming also moves the working directory. The backend follows it: the response
@@ -490,7 +490,7 @@ error rather than an empty name.
 ### new_session
 
 Start a fresh Pi conversation in the directory Pi is already working in - the
-app's **`+` button in the top-left of the app bar** (like `/new` in the Pi TUI).
+app's **New** button in Sessions (like `/new` in the Pi TUI).
 The working directory, model and settings are untouched; only the conversation
 restarts. The session being left behind stays on disk and is still listed by
 `list_sessions`.

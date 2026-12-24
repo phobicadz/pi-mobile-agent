@@ -52,7 +52,7 @@ void main() {
   }
 
   Rect sendButton(WidgetTester tester) =>
-      tester.getRect(find.byIcon(Icons.send));
+      tester.getRect(find.byIcon(Icons.arrow_upward));
   Rect? stopButton(WidgetTester tester) {
     final found = find.byIcon(Icons.stop);
     return found.evaluate().isEmpty ? null : tester.getRect(found);

@@ -4,6 +4,8 @@ import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:provider/provider.dart';
 import '../models/pi_models.dart';
 import '../providers/pi_view_model.dart';
+import '../utils/responsive.dart';
+import '../utils/session_edits.dart';
 import 'chat_bubble.dart';
 import 'turn_status.dart';
 
@@ -20,7 +22,7 @@ class ChatList extends StatefulWidget {
   /// bubbles were designed for.
   final double fontScale;
 
-  /// Whether the bubbles show what a tool call printed.
+  /// Whether a tool call is one line that opens on tap, or drawn in full.
   ///
   /// Handed down from [HomeScreen]'s menu switch rather than read from the
   /// appearance provider inside a bubble, for the same reason the text size is:
@@ -28,10 +30,15 @@ class ChatList extends StatefulWidget {
   /// to be something the bubble was built with.
   final bool compact;
 
+  /// Opens the list of edited files from the end of a reply that changed some.
+  /// Null where that list is already on screen beside the chat.
+  final VoidCallback? onReviewEdits;
+
   const ChatList({
     super.key,
     this.fontScale = 1.0,
     this.compact = false,
+    this.onReviewEdits,
   });
 
   @override
@@ -182,13 +189,109 @@ class ChatListState extends State<ChatList> {
     });
   }
 
+  /// Whether the run needs a segment of its own to say it is still going.
+  ///
+  /// A reply being written carries the live status itself. Waiting for the model
+  /// is not one, and neither is a tool running: Pi has finished the message that
+  /// called it, and without this a two-minute build would look like a chat that
+  /// had stopped - under a line saying what it "ran".
+  static bool _busyBetweenMessages(PiViewModel viewModel) {
+    if (viewModel.awaitingModel) return true;
+    final messages = viewModel.messages;
+    return viewModel.isLoading &&
+        !viewModel.resumingSession &&
+        (messages.isEmpty || !messages.last.streaming);
+  }
+
+  /// The messages that draw something, each knowing which reply it is part of.
+  ///
+  /// A *run* is Pi's consecutive messages: one per step, and one answer to the
+  /// person reading it. A compaction and a line the app wrote itself both break
+  /// one, because neither is Pi talking.
+  List<_Entry> _entriesOf(List<PiMessage> messages, {required bool thinking}) {
+    final entries = <_Entry>[];
+    for (var i = 0; i < messages.length + (thinking ? 1 : 0); i++) {
+      // The thinking indicator is not a stored message: it is exactly the
+      // segment an empty streaming reply renders, so it matches Pi's own
+      // replies instead of inventing its own design.
+      final message = i < messages.length
+          ? messages[i]
+          : PiMessage(
+              id: 'thinking',
+              role: 'assistant',
+              content: '',
+              timestamp: DateTime.now(),
+              streaming: true,
+            );
+      if (!ChatBubble.isVisible(message)) continue;
+
+      final inRun = message.role == 'assistant' &&
+          message.compaction == null &&
+          !message.localNote;
+      final previous = entries.isEmpty ? null : entries.last;
+      final joins = inRun && previous?.run != null;
+      if (joins) previous!.endsRun = false;
+
+      entries.add(_Entry(
+        message: message,
+        run: inRun ? ((joins ? previous!.run! : <PiMessage>[])..add(message)) : null,
+        startsRun: !joins,
+        // Widening is a choice about a reply, so every segment of one shares it.
+        widenedKey: joins ? previous!.widenedKey : _widenedKey(i, message),
+        ruleAbove: joins &&
+            previous!.message.toolCalls.isNotEmpty == message.content.isNotEmpty,
+      ));
+    }
+    return entries;
+  }
+
+  /// What copying a reply copies: what Pi said across the whole of it, or - for
+  /// a run that said nothing - the calls it made.
+  static String _copyTextOf(List<PiMessage> run) {
+    final said = [
+      for (final message in run)
+        if (message.content.isNotEmpty) message.content,
+    ];
+    if (said.isNotEmpty) return said.join('\n\n');
+    return run
+        .map((message) => message.copyableText)
+        .where((text) => text.isNotEmpty)
+        .join('\n\n');
+  }
+
+  Widget? _reviewButton(List<PiMessage> run) {
+    final onReview = widget.onReviewEdits;
+    if (onReview == null) return null;
+    final count = editsOf(
+      run.expand((message) => message.toolCalls),
+      cwd: context.read<PiViewModel>().workingDirectory,
+    ).length;
+    if (count == 0) return null;
+
+    final scheme = Theme.of(context).colorScheme;
+    return FilledButton.icon(
+      onPressed: onReview,
+      style: FilledButton.styleFrom(
+        backgroundColor: scheme.primaryContainer,
+        foregroundColor: scheme.onPrimaryContainer,
+        minimumSize: const Size(0, 44),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ),
+      icon: const Icon(Icons.difference_outlined, size: 18),
+      label: Text('Review $count edited ${count == 1 ? 'file' : 'files'}'),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Selector<PiViewModel, (int, bool)>(
-      selector: (_, viewModel) =>
-          (viewModel.messagesVersion, viewModel.awaitingModel),
+    return Selector<PiViewModel, (int, bool, bool)>(
+      selector: (_, viewModel) => (
+        viewModel.messagesVersion,
+        _busyBetweenMessages(viewModel),
+        viewModel.isLoading
+      ),
       builder: (context, state, _) {
-        final (version, thinking) = state;
+        final (version, thinking, running) = state;
         // Runs only when the message list changes or the thinking indicator
         // flips; the bubbles themselves are cached by ChatBubble, so unchanged
         // ones are not re-rendered.
@@ -198,7 +301,11 @@ class ChatListState extends State<ChatList> {
           _scheduleStick();
         }
 
-        final messages = context.read<PiViewModel>().messages;
+        final entries = _entriesOf(
+          context.read<PiViewModel>().messages,
+          thinking: thinking,
+        );
+        final screenWidth = MediaQuery.sizeOf(context).width;
 
         return Stack(
           children: [
@@ -206,51 +313,51 @@ class ChatListState extends State<ChatList> {
               controller: _scrollController,
               scrollCacheExtent: _cacheExtent,
               cacheExtent: _cacheExtentPixels,
-              padding: const EdgeInsets.all(16),
-              itemCount: messages.length + (thinking ? 1 : 0),
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+              itemCount: entries.length,
               itemBuilder: (context, index) {
-                final bubble = index == messages.length
-                    // Not a stored message: exactly the bubble an empty
-                    // streaming reply renders, so the indicator matches Pi's
-                    // own replies instead of inventing its own design.
-                    ? ChatBubble(
-                        message: PiMessage(
-                          id: 'thinking',
-                          role: 'assistant',
-                          content: '',
-                          timestamp: DateTime.now(),
-                          streaming: true,
-                        ),
+                final entry = entries[index];
+                final message = entry.message;
+                final expanded = _expandedIds.contains(entry.widenedKey);
+                final joinsNext = !entry.endsRun;
+                // The run Pi is still in has more to say, so what it changed is
+                // not reported until it is over.
+                final finished = entry.run != null &&
+                    entry.endsRun &&
+                    !message.streaming &&
+                    !(running && index == entries.length - 1);
+
+                return Padding(
+                  padding: EdgeInsets.only(bottom: joinsNext ? 0 : 12),
+                  // A centred column. The two sides of the conversation stay
+                  // near each other on a wide window instead of being pushed to
+                  // opposite edges of it.
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: ResponsiveSizes.getChatMaxWidth(screenWidth,
+                            expanded: expanded),
+                      ),
+                      child: ChatBubble(
+                        message: message,
                         fontScale: widget.fontScale,
                         compact: widget.compact,
-                        expanded: _expandedIds.contains('thinking'),
-                        onToggleExpanded: () => _toggleExpanded('thinking'),
-                        status: TurnStatusRow(compact: widget.compact),
-                      )
-                    : ChatBubble(
-                        message: messages[index],
-                        fontScale: widget.fontScale,
-                        compact: widget.compact,
-                        // Pi gives every message an id. A history entry that
-                        // arrives without one falls back to its position: the
-                        // list only ever grows at the end, so a position is as
-                        // stable as that message can be. Keying on nothing at
-                        // all would make two such messages widen together, and
-                        // keying on nothing for real would make double-clicking
-                        // them do nothing at all.
-                        expanded: _expandedIds
-                            .contains(_widenedKey(index, messages[index])),
-                        onToggleExpanded: () => _toggleExpanded(
-                            _widenedKey(index, messages[index])),
+                        expanded: expanded,
+                        onToggleExpanded: () =>
+                            _toggleExpanded(entry.widenedKey),
                         // The reply Pi is still writing carries the live status;
                         // finished ones carry nothing, and stay cached.
-                        status: messages[index].streaming
+                        status: message.streaming
                             ? TurnStatusRow(compact: widget.compact)
                             : null,
-                      );
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: bubble,
+                        joinsPrevious: !entry.startsRun,
+                        joinsNext: joinsNext,
+                        ruleAbove: widget.compact && entry.ruleAbove,
+                        copyText: finished ? _copyTextOf(entry.run!) : null,
+                        footer: finished ? _reviewButton(entry.run!) : null,
+                      ),
+                    ),
+                  ),
                 );
               },
             ),
@@ -270,4 +377,28 @@ class ChatListState extends State<ChatList> {
       },
     );
   }
+}
+
+/// A message as the list draws it.
+class _Entry {
+  _Entry({
+    required this.message,
+    required this.run,
+    required this.startsRun,
+    required this.widenedKey,
+    required this.ruleAbove,
+  });
+
+  final PiMessage message;
+
+  /// Every message of the reply this one is part of, shared between them. Null
+  /// for anything that is not Pi talking.
+  final List<PiMessage>? run;
+
+  final bool startsRun;
+  bool endsRun = true;
+  final String widenedKey;
+
+  /// Whether the run turns here, from steps to text or from text to steps.
+  final bool ruleAbove;
 }

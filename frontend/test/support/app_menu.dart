@@ -1,16 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// Open the menu the app bar's hamburger operates, and let it finish opening.
-///
-/// The controls live in that menu now, so a test that presses one has to ask
-/// for it first - exactly what a person on the phone does.
+/// Open the settings, and let the drawer finish opening.
 ///
 /// The pump loop instead of `pumpAndSettle` because the drawer animates while
 /// the chat behind it may be animating too, and a settle that never arrives is
 /// a timeout that says nothing about the thing being tested.
 Future<void> openAppMenu(WidgetTester tester) async {
-  await tester.tap(find.byIcon(Icons.menu));
+  await tester.tap(find.byIcon(Icons.tune));
   for (var i = 0; i < 6; i++) {
     await tester.pump(const Duration(milliseconds: 100));
   }
@@ -63,40 +60,28 @@ Future<void> tapMenuRow(WidgetTester tester, IconData icon) async {
 Finder menuSwitch(String title) => find.descendant(
     of: find.widgetWithText(ListTile, title), matching: find.byType(Switch));
 
-/// Open the file browser from the folder in the app bar.
-///
-/// The menu used to be the way in. It is not any more: the bar says which
-/// directory this is, so it is the thing that changes it, and tests that need
-/// the browser should reach it the way a person does now - without opening a
-/// menu first.
-Future<void> openFileBrowser(WidgetTester tester) async {
-  final folder = find.descendant(
-    of: find.byType(AppBar),
-    matching: find.byIcon(Icons.folder_open),
-  );
-  await tester.tap(folder);
+/// Go to one of the app's places by its tab: Chat, Edits, Files or Sessions.
+Future<void> openTab(WidgetTester tester, String label) async {
+  await tester.tap(find.descendant(
+      of: find.byType(NavigationBar), matching: find.text(label)));
   for (var i = 0; i < 6; i++) {
     await tester.pump(const Duration(milliseconds: 100));
   }
 }
 
-/// Open the session picker from the centre of the app bar.
-///
-/// The centre of the bar is the conversation: its name when it has one (pass
-/// [sessionName] to press that), and the sessions icon when it has none (leave
-/// it out). The menu used to be the way in and no longer is, so a test reaches
-/// it the way a person does - from the conversation it is about to replace.
-Future<void> openSessionPicker(
-  WidgetTester tester, {
-  String? sessionName,
-}) async {
-  final target = find.descendant(
-    of: find.byType(AppBar),
-    matching: sessionName == null
-        ? find.byIcon(Icons.forum_outlined)
-        : find.text(sessionName),
-  );
-  await tester.tap(target);
+Future<void> openFileBrowser(WidgetTester tester) => openTab(tester, 'Files');
+
+Future<void> openSessionPicker(WidgetTester tester) =>
+    openTab(tester, 'Sessions');
+
+/// The row of a saved session, by the title it shows. The chat's header carries
+/// the live session's name too, so a row has to be asked for as a row.
+Finder sessionRow(String title) => find.widgetWithText(ListTile, title);
+
+/// Open the menu on a session's row, which is where it is renamed or deleted.
+Future<void> openSessionMenu(WidgetTester tester, String title) async {
+  await tester.tap(find.descendant(
+      of: sessionRow(title), matching: find.byIcon(Icons.more_vert)));
   for (var i = 0; i < 6; i++) {
     await tester.pump(const Duration(milliseconds: 100));
   }
