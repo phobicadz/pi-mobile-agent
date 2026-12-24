@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:pi_mobile_agent/utils/canvas_layout.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pi_mobile_agent/utils/browser_viewport.dart';
 
@@ -7,12 +8,12 @@ void main() {
     // Tests run on the host, where the native implementation is the one that
     // gets compiled in: iOS and Android tell Flutter their own insets, so there
     // is nothing for the app to bridge.
-    expect(useBrowserSafeArea().value, EdgeInsets.zero);
+    expect(useBrowserSafeArea().value, isNull);
   });
 
   testWidgets('covered safe areas become insets the layout respects',
       (tester) async {
-    final safeArea = ValueNotifier<EdgeInsets>(EdgeInsets.zero);
+    final safeArea = ValueNotifier<BrowserInsets?>(null);
 
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
@@ -38,7 +39,8 @@ void main() {
 
     // What the browser reports once the page is allowed to draw under the
     // status bar and the home indicator.
-    safeArea.value = const EdgeInsets.only(top: 44, bottom: 34);
+    safeArea.value = const BrowserInsets(
+        safeArea: EdgeInsets.only(top: 44, bottom: 34));
     await tester.pump();
 
     final chatAfter = tester.getRect(find.byKey(const Key('chat')));
@@ -64,7 +66,7 @@ void main() {
 
   testWidgets('no reported safe areas leave the layout untouched',
       (tester) async {
-    final safeArea = ValueNotifier<EdgeInsets>(EdgeInsets.zero);
+    final safeArea = ValueNotifier<BrowserInsets?>(null);
 
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
@@ -77,7 +79,7 @@ void main() {
 
     final without = tester.getRect(find.byKey(const Key('body')));
 
-    safeArea.value = const EdgeInsets.all(0);
+    safeArea.value = const BrowserInsets();
     await tester.pump();
 
     expect(tester.getRect(find.byKey(const Key('body'))), without);

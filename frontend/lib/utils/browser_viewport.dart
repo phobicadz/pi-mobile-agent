@@ -2,15 +2,16 @@ import 'package:flutter/widgets.dart';
 
 import 'browser_viewport_native.dart'
     if (dart.library.js_interop) 'browser_viewport_web.dart' as impl;
+import 'canvas_layout.dart';
 
 /// Ask the browser for the whole screen, and keep its safe areas in step.
 ///
-/// On native platforms this does nothing and reports no insets: iOS and Android
-/// already tell Flutter where the notch, status bar and home indicator are.
+/// On native platforms this does nothing and holds null: iOS and Android already
+/// tell Flutter where the notch, the home indicator and the keyboard are.
 ///
 /// On the web the browser owns those areas instead, so this is where the app
 /// becomes full height on a phone - see `browser_viewport_web.dart`.
-ValueNotifier<EdgeInsets> useBrowserSafeArea() => impl.useBrowserSafeArea();
+ValueNotifier<BrowserInsets?> useBrowserSafeArea() => impl.useBrowserSafeArea();
 
 /// Paint the page that sits behind Flutter's canvas, so any part of the screen
 /// the canvas does not cover is the app's own colour rather than the browser's
@@ -20,46 +21,25 @@ ValueNotifier<EdgeInsets> useBrowserSafeArea() => impl.useBrowserSafeArea();
 /// page behind it.
 void paintPageBehindCanvas(Color colour) => impl.paintPageBehindCanvas(colour);
 
-/// Re-establish the [MediaQuery] that [child] sits under, with the browser's
-/// safe areas added to its insets.
+/// Re-establish the [MediaQuery] that [child] sits under, with what the browser
+/// was measured to cover of the canvas.
 ///
 /// For use as `MaterialApp.builder`, which is the one place an app can wrap the
 /// subtree the screens are built in: the insets themselves come from a `View`
 /// above the app, so overriding `MediaQuery` from outside the app would be
-/// replaced by the app's own. Flutter Web reports these as empty, which is why
-/// the app has to add them itself once it has asked the browser to draw under
-/// them - otherwise covering the home indicator just buries the prompt field.
+/// replaced by the app's own.
 Widget applyBrowserSafeArea(
   BuildContext context,
   Widget? child,
-  ValueNotifier<EdgeInsets> safeArea,
+  ValueNotifier<BrowserInsets?> safeArea,
 ) {
-  return ValueListenableBuilder<EdgeInsets>(
+  return ValueListenableBuilder<BrowserInsets?>(
     valueListenable: safeArea,
-    builder: (context, insets, _) {
-      if (insets == EdgeInsets.zero) return child!;
-      final media = MediaQuery.of(context);
-      return MediaQuery(
-        data: media.copyWith(
-          padding: _covered(media.padding, insets),
-          viewPadding: _covered(media.viewPadding, insets),
-        ),
-        child: child!,
-      );
-    },
-  );
-}
-
-/// Add the covered areas to an inset set, whatever shape it came in.
-///
-/// [EdgeInsetsGeometry] only resolves to a concrete [EdgeInsets] against a text
-/// direction, and `MediaQueryData` wants the concrete one.
-EdgeInsets _covered(EdgeInsetsGeometry base, EdgeInsets insets) {
-  final resolved = base.resolve(TextDirection.ltr);
-  return EdgeInsets.only(
-    top: resolved.top + insets.top,
-    right: resolved.right + insets.right,
-    bottom: resolved.bottom + insets.bottom,
-    left: resolved.left + insets.left,
+    builder: (context, insets, _) => insets == null
+        ? child!
+        : MediaQuery(
+            data: withBrowserInsets(MediaQuery.of(context), insets),
+            child: child!,
+          ),
   );
 }

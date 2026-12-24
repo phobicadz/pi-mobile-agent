@@ -6,10 +6,10 @@ import 'package:flutter/widgets.dart';
 /// The page geometry the app measures itself with, read from the browser.
 ///
 /// Two different things live here and the app needs both of them: the safe areas
-/// the browser reports (`env(safe-area-inset-*)`), and where Flutter's own
-/// element actually sits on the page. The first is what the layout reserves; the
-/// second is what makes a layout problem on a phone visible in the logs. They
-/// cannot be subtracted from each other - see [PageGeometry.overlappedInsets].
+/// the browser reports (`env(safe-area-inset-*)`), and the size of the page and
+/// of the part of it that can be seen. `layOutCanvas` turns them into where the
+/// canvas goes and what is covered of it; Flutter's own element is read as well so
+/// that a layout problem on a phone is visible in the logs.
 class PageGeometry {
   PageGeometry({
     required this.cssInsets,
@@ -68,49 +68,6 @@ class PageGeometry {
 
   final double devicePixelRatio;
 
-  /// The part of each safe area that falls inside Flutter's element.
-  ///
-  /// This is what the layout reserves. Each inset is a band against one window
-  /// edge; the reservation is the intersection of that band with the element's
-  /// rect, both read in the same client coordinates - `getBoundingClientRect`
-  /// and the visual viewport agree with each other, while the layout viewport
-  /// does not always. Intersecting directly is what makes an off-screen edge
-  /// cost nothing instead of inflating the opposite one.
-  ///
-  /// It used to subtract, from each inset, the distance between the window edge
-  /// and the element. That equals the overlap while the element sits inside the
-  /// window - and breaks the moment it does not: a sample with the visual
-  /// viewport at `offsetTop -47` (iOS after a keyboard closes) put the element's
-  /// bottom 47px below the window, the subtraction read that as *negative inset
-  /// kept out*, and the app reserved 81px at the bottom instead of 34 while the
-  /// canvas hung 47px low - a blank band at both ends of the screen at once.
-  EdgeInsets get overlappedInsets {
-    final host = hostRect;
-    if (host == null) return cssInsets; // nothing measured: assume all of them
-    // The window as the user sees it. Client coordinates are the visual
-    // viewport's: the visible area is [0,0 .. visualWidth,visualHeight], and
-    // the element's rect is reported in those same coordinates.
-    return EdgeInsets.only(
-      top: _overlap(cssInsets.top, 0, cssInsets.top, host),
-      left: _overlap(cssInsets.left, 0, cssInsets.left, host),
-      right: _overlap(cssInsets.right, visualWidth - cssInsets.right,
-          visualWidth, host),
-      bottom: _overlap(
-          cssInsets.bottom, visualHeight - cssInsets.bottom, visualHeight,
-          host),
-    );
-  }
-
-  /// How much of the window-edge band `[bandStart, bandEnd)` lies inside the
-  /// element. Never more than the inset itself.
-  static double _overlap(
-      double inset, double bandStart, double bandEnd, Rect host) {
-    if (inset <= 0) return 0;
-    final lo = bandStart > host.top ? bandStart : host.top;
-    final hi = bandEnd < host.bottom ? bandEnd : host.bottom;
-    return hi > lo ? hi - lo : 0;
-  }
-
   Map<String, dynamic> report() => {
         'inner': '$innerWidth x $innerHeight',
         'client': '$clientWidth x $clientHeight',
@@ -122,8 +79,6 @@ class PageGeometry {
                 'width ${hostRect!.width} height ${hostRect!.height}',
         'cssInsets': '${cssInsets.top}/${cssInsets.right}/'
             '${cssInsets.bottom}/${cssInsets.left}',
-        'overlappedInsets': '${overlappedInsets.top}/${overlappedInsets.right}/'
-            '${overlappedInsets.bottom}/${overlappedInsets.left}',
         'viewportMeta': viewportMeta,
         'dpr': devicePixelRatio,
         'rootInlineHeight': rootInlineHeight,
@@ -191,6 +146,18 @@ EdgeInsets _readCssInsets(JSObject document) {
   );
   bodyElement.callMethod<JSAny?>('removeChild'.toJS, probe);
   return insets;
+}
+
+/// Start Flutter's element [top] pixels down the page.
+///
+/// Inline and `important`, because the rule in `web/index.html` that places it is
+/// `!important` too - and is only right for one of the two heights the engine has
+/// drawn its canvas at.
+void placeFlutterView(double top) {
+  final view = _query(_global('document'), 'flutter-view');
+  final style = _child(view, 'style');
+  style?.callMethod<JSAny?>(
+      'setProperty'.toJS, 'top'.toJS, '${top}px'.toJS, 'important'.toJS);
 }
 
 Rect? _readRect(JSObject? element) {

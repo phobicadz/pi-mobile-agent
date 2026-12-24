@@ -204,28 +204,14 @@
 
     flutter-view {
       /*
-       * The canvas is never going to be the height of the screen on iOS.
+       * Where the canvas starts until the app has measured it.
        *
-       * The root element was measured at `height: 926px` inline, and
-       * `getComputedStyle` agreed it was 926px - while `clientHeight` reported
-       * 879, which is 926 minus the 47px status-bar inset. iOS carves the status
-       * bar out of the root element's client area whatever its box says, and
-       * `clientHeight` is exactly what the engine reads on iOS (see
-       * `full_page_dimensions_provider.dart`, which does that on purpose). So the
-       * drawing surface is 879 tall, and no amount of resizing the page changes
-       * that.
-       *
-       * What can change is where those 879 pixels sit. Pinned to `inset: 0` they
-       * start at the top of the screen and stop 47px short of the bottom, which
-       * is why the prompt field sits above the bottom edge with a strip of page
-       * below it. Inset by the status bar instead, the canvas covers exactly the
-       * area the browser considers usable - top edge to home indicator - and the
-       * engine's measurement and the screen agree for the first time.
-       *
-       * The app then reserves only the safe areas that fall *inside* its own
-       * canvas, which is what `PageGeometry.overlappedInsets` measures; the
-       * status bar is outside it, so reserving it again would push the app bar
-       * down twice.
+       * On iOS, Flutter up to 3.47 draws the canvas as tall as the screen less
+       * the status bar, so it has to start below the status bar to reach the
+       * bottom. From 3.50 it draws the whole screen, and has to start at the top.
+       * This rule is the first of those; the app replaces it with whichever is
+       * true of the canvas it finds (`layOutCanvas` in
+       * lib/utils/canvas_layout.dart), as an inline `!important` style.
        */
       position: fixed !important;
       top: env(safe-area-inset-top) !important;

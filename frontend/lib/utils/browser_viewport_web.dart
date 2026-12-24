@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
+import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/widgets.dart';
 
+import 'canvas_layout.dart';
 import 'dom_geometry_web.dart';
 
 /// Ask the browser for the whole screen, and reserve the safe areas it reports.
@@ -18,26 +20,12 @@ import 'dom_geometry_web.dart';
 /// Web reports no safe areas of its own (`MediaQuery.padding` is empty on the
 /// web), so the app has to learn them from the browser and reserve them.
 ///
-/// It used to subtract, from each inset, the distance between the reported safe
-/// area and Flutter's own element - an element measured at y=47 with a 47px
-/// inset reported looked like a browser that had already kept the status bar out
-/// of the canvas, and reserving it again would have been the same space twice.
-/// That reading was wrong, and the phone said so: with the top inset no longer
-/// reserved, the app bar sat under the status bar and the buttons in it were
-/// unreadable. The two measurements were not in the same coordinate space - the
-/// same sample reported the visual viewport at `offsetTop -47`.
-///
-/// They are now. The page is pinned to the visual viewport, so a rect on the page
-/// and the area the user is looking at are the same thing, and what the layout
-/// reserves is the part of each safe area that falls *inside* Flutter's canvas -
-/// `PageGeometry.overlappedInsets`. Those are the same numbers as the browser's
-/// own only when the canvas starts at the top of the screen, and it deliberately
-/// does not any more: iOS will not let the canvas be any height other than the
-/// screen minus the status bar (see `web/index.html`), so the canvas starts below
-/// it. Reserving the status bar again inside a canvas that already begins under it
-/// is the same 47px counted twice.
-ValueNotifier<EdgeInsets> useBrowserSafeArea() {
-  final notifier = ValueNotifier<EdgeInsets>(EdgeInsets.zero);
+/// What it reserves is the part of each safe area that falls *inside* the canvas,
+/// and the part of the canvas that the keyboard covers. Both depend on where the
+/// canvas is and how tall the engine drew it, so all of it is measured together:
+/// see `layOutCanvas`.
+ValueNotifier<BrowserInsets?> useBrowserSafeArea() {
+  final notifier = ValueNotifier<BrowserInsets?>(null);
   _SafeAreaTracker(notifier).start();
   return notifier;
 }
@@ -49,7 +37,7 @@ ValueNotifier<EdgeInsets> useBrowserSafeArea() {
 class _SafeAreaTracker extends WidgetsBindingObserver {
   _SafeAreaTracker(this._notifier);
 
-  final ValueNotifier<EdgeInsets> _notifier;
+  final ValueNotifier<BrowserInsets?> _notifier;
 
   void start() {
     try {
@@ -65,6 +53,19 @@ class _SafeAreaTracker extends WidgetsBindingObserver {
     }
     _measure();
     WidgetsBinding.instance.addObserver(this);
+    _watchVisualViewport();
+  }
+
+  /// iOS can slide the page up behind the keyboard without resizing anything, and
+  /// Flutter listens for resizes only.
+  void _watchVisualViewport() {
+    final visual = globalContext['visualViewport'];
+    if (visual == null || !visual.isA<JSObject>()) return;
+    final measure = ((JSAny? _) => _measure()).toJS;
+    for (final event in const ['resize', 'scroll']) {
+      (visual as JSObject)
+          .callMethod<JSAny?>('addEventListener'.toJS, event.toJS, measure);
+    }
   }
 
   @override
@@ -74,32 +75,40 @@ class _SafeAreaTracker extends WidgetsBindingObserver {
     try {
       _pinDocumentToWindow();
       final geometry = readPageGeometry();
+      final view = PlatformDispatcher.instance.implicitView;
+      if (view == null) return;
+      final layout = layOutCanvas(
+        cssInsets: geometry.cssInsets,
+        screenHeight: geometry.innerHeight,
+        canvasHeight: view.physicalSize.height / view.devicePixelRatio,
+        visibleHeight: geometry.visualHeight,
+        visibleTop: geometry.visualOffsetTop,
+        scale: geometry.visualScale,
+      );
+      placeFlutterView(layout.top);
+      if (layout.insets != _notifier.value) _notifier.value = layout.insets;
       _resetStrayScrollOffset(geometry);
-      // The areas inside the canvas, not the areas the browser reports. Those are
-      // only the same numbers when the canvas starts at the top of the screen,
-      // and it no longer does.
-      final insets = geometry.overlappedInsets;
-      if (insets != _notifier.value) _notifier.value = insets;
     } catch (_) {
       // Keep whatever was measured last; a wrong inset is better than none.
     }
   }
 
-  /// Put the visual viewport back at the top of the page when the browser left
-  /// it hanging above it.
+  /// Put the visual viewport back at the top of the page when the browser has
+  /// moved it.
   ///
-  /// iOS Safari does this to itself when the on-screen keyboard closes: the
-  /// visual viewport keeps an offset of about the status-bar height (`offsetTop
-  /// -47` in the samples) even though the page cannot scroll at all. Every
-  /// fixed element then reports a rect 47px lower than its CSS says - the canvas
-  /// hangs below the screen and the layout reserves against a bottom that is no
-  /// longer there. The page is pinned and unscrollable, so asking the window for
-  /// position 0 is exactly a request to undo that stray offset; it does nothing
-  /// when there is none. Only at scale 1, so a user who pinch-zoomed keeps their
-  /// pan.
+  /// iOS does this at both ends of the keyboard's life. Opening it, iOS slides the
+  /// page up to bring the field into view, which takes the header off the top of
+  /// the screen; the app has made room for the keyboard itself, so there is
+  /// nothing left to bring into view. Closing it, iOS leaves an offset of about
+  /// the status bar's height (`offsetTop -47` in the samples), and everything on
+  /// the page is then 47px lower than its CSS says.
+  ///
+  /// The page is pinned and has nothing to scroll, so asking the window for
+  /// position 0 is exactly a request to undo either; it does nothing when there is
+  /// none. Only at scale 1, so a user who pinch-zoomed keeps their pan.
   void _resetStrayScrollOffset(PageGeometry geometry) {
     if (geometry.visualScale > 1.01) return;
-    if (geometry.visualOffsetTop >= -0.5) return;
+    if (geometry.visualOffsetTop.abs() <= 0.5) return;
     globalContext.callMethod<JSAny?>('scrollTo'.toJS, 0.toJS, 0.toJS);
   }
 }

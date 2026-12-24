@@ -11,6 +11,7 @@ import 'package:pi_mobile_agent/services/pi_service.dart';
 import 'package:pi_mobile_agent/utils/dracula_scheme.dart';
 import 'package:pi_mobile_agent/widgets/chat_bubble.dart';
 import 'package:pi_mobile_agent/widgets/chat_list.dart';
+import 'package:pi_mobile_agent/utils/canvas_layout.dart';
 import 'package:provider/provider.dart';
 
 import 'support/app_menu.dart';
@@ -93,7 +94,7 @@ Future<(AppearanceController, PiViewModel, FakeChatService)> pumpApp(
       value: appearance,
       child: MyApp(
         service: service,
-        safeArea: ValueNotifier<EdgeInsets>(EdgeInsets.zero),
+        safeArea: ValueNotifier<BrowserInsets?>(null),
       ),
     ),
   );

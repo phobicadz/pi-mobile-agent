@@ -220,6 +220,28 @@ void main() {
     });
   });
 
+  testWidgets('the message being answered stays in view above the keyboard',
+      (tester) async {
+    final (_, viewModel) = await pumpHome(tester, history: [
+      for (var i = 0; i < 20; i++) ...[
+        _user('question $i'),
+        ..._step('k$i', text: 'answer $i'),
+      ],
+    ]);
+    expect(find.text('answer 19'), findsOneWidget);
+
+    tester.view.viewInsets = const FakeViewPadding(bottom: 336);
+    await settle(tester);
+
+    final field = tester.getRect(find.byType(TextField));
+    expect(field.bottom, lessThanOrEqualTo(844 - 336));
+    expect(tester.getRect(find.text('answer 19')).bottom, lessThan(field.top),
+        reason: 'the keyboard takes half the chat, and the half it would hide is '
+            'the end of it');
+
+    viewModel.dispose();
+  });
+
   group('a run is one reply', () {
     testWidgets('its messages are drawn as one bubble', (tester) async {
       final (_, viewModel) = await pumpHome(tester);

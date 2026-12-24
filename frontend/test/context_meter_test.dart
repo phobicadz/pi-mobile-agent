@@ -6,6 +6,7 @@ import 'package:pi_mobile_agent/main.dart';
 import 'package:pi_mobile_agent/models/pi_models.dart';
 import 'package:pi_mobile_agent/providers/appearance_controller.dart';
 import 'package:pi_mobile_agent/services/pi_service.dart';
+import 'package:pi_mobile_agent/utils/canvas_layout.dart';
 import 'package:provider/provider.dart';
 
 /// A backend that answers `get_session_stats` with fixed numbers, including the
@@ -63,7 +64,7 @@ Future<void> showMeter(WidgetTester tester, FakeStatsService service) async {
       value: AppearanceController(),
       child: MyApp(
         service: service,
-        safeArea: ValueNotifier<EdgeInsets>(EdgeInsets.zero),
+        safeArea: ValueNotifier<BrowserInsets?>(null),
       ),
     ),
   );

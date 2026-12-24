@@ -3,10 +3,9 @@ import 'dom_geometry_web.dart';
 /// The other side of the comparison in `client_diagnostics.dart`: what the page
 /// looks like from outside Flutter - the viewport the browser resolved after the
 /// viewport meta was rewritten, where Flutter's own element sits on it, the safe
-/// areas as CSS reports them, and which of those the app is being asked to
-/// reserve.
+/// areas as CSS reports them.
 ///
-/// When `flutter` in the sample and `browser.overlappedInsets` here disagree about
+/// When `flutter` in the sample and `browser.hostRect` here disagree about
 /// the size or the edges, the app is drawing and hit-testing at one size while
 /// the page is laid out at another - which is what a gap at the bottom of the
 /// screen and taps that miss their target look like from the outside.

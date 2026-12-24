@@ -8,6 +8,7 @@ import 'providers/pi_view_model.dart';
 import 'screens/home_screen.dart';
 import 'providers/appearance_controller.dart';
 import 'utils/browser_viewport.dart';
+import 'utils/canvas_layout.dart';
 import 'utils/client_diagnostics.dart';
 import 'utils/code_theme.dart';
 
@@ -48,12 +49,7 @@ void main() async {
   installClientDiagnostics((sample) {
     unawaited(service.sendClientMetrics({
       ...sample,
-      'appliedInsets': {
-        'top': safeArea.value.top,
-        'right': safeArea.value.right,
-        'bottom': safeArea.value.bottom,
-        'left': safeArea.value.left,
-      },
+      'appliedInsets': '${safeArea.value}',
     }));
   });
   // Restored before the first frame, so the app does not open at one size and
@@ -77,10 +73,10 @@ class MyApp extends StatelessWidget {
 
   /// Safe areas the browser was asked to cover, or empty on native platforms
   /// where the platform already reports them to Flutter.
-  final ValueNotifier<EdgeInsets> safeArea;
+  final ValueNotifier<BrowserInsets?> safeArea;
 
-  MyApp({super.key, required this.service, ValueNotifier<EdgeInsets>? safeArea})
-      : safeArea = safeArea ?? ValueNotifier<EdgeInsets>(EdgeInsets.zero);
+  MyApp({super.key, required this.service, ValueNotifier<BrowserInsets?>? safeArea})
+      : safeArea = safeArea ?? ValueNotifier<BrowserInsets?>(null);
 
   @override
   Widget build(BuildContext context) {

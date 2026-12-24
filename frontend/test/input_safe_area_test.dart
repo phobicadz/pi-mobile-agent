@@ -7,6 +7,7 @@ import 'package:pi_mobile_agent/models/pi_models.dart';
 import 'package:pi_mobile_agent/providers/appearance_controller.dart';
 import 'package:pi_mobile_agent/services/pi_service.dart';
 import 'package:pi_mobile_agent/widgets/pane_header.dart';
+import 'package:pi_mobile_agent/utils/canvas_layout.dart';
 import 'package:provider/provider.dart';
 
 /// A service that reports a live connection, so HomeScreen renders the chat and
@@ -54,7 +55,7 @@ Future<void> pumpApp(WidgetTester tester, EdgeInsets insets,
     value: AppearanceController(),
     child: MyApp(
       service: FakeService(),
-      safeArea: ValueNotifier<EdgeInsets>(insets),
+      safeArea: ValueNotifier<BrowserInsets?>(BrowserInsets(safeArea: insets)),
     ),
   ));
   for (var i = 0; i < 8; i++) {

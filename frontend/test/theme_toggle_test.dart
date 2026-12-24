@@ -5,6 +5,7 @@ import 'package:pi_mobile_agent/models/pi_models.dart';
 import 'package:pi_mobile_agent/providers/appearance_controller.dart';
 import 'package:pi_mobile_agent/services/pi_service.dart';
 import 'package:pi_mobile_agent/widgets/pane_header.dart';
+import 'package:pi_mobile_agent/utils/canvas_layout.dart';
 import 'package:provider/provider.dart';
 
 import 'support/app_menu.dart';
@@ -41,7 +42,7 @@ Future<AppearanceController> pumpApp(WidgetTester tester,
       value: appearance,
       child: MyApp(
         service: FakeService(),
-        safeArea: ValueNotifier<EdgeInsets>(EdgeInsets.zero),
+        safeArea: ValueNotifier<BrowserInsets?>(null),
       ),
     ),
   );

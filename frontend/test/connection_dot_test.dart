@@ -4,6 +4,7 @@ import 'package:pi_mobile_agent/main.dart';
 import 'package:pi_mobile_agent/models/pi_models.dart';
 import 'package:pi_mobile_agent/providers/appearance_controller.dart';
 import 'package:pi_mobile_agent/services/pi_service.dart';
+import 'package:pi_mobile_agent/utils/canvas_layout.dart';
 import 'package:provider/provider.dart';
 
 /// A service whose connection state is whatever the test asked for.
@@ -53,7 +54,7 @@ Future<void> pumpApp(WidgetTester tester, {required bool connected}) async {
       value: AppearanceController(),
       child: MyApp(
         service: FakeService(connected: connected),
-        safeArea: ValueNotifier<EdgeInsets>(EdgeInsets.zero),
+        safeArea: ValueNotifier<BrowserInsets?>(null),
       ),
     ),
   );

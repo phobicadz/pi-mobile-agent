@@ -53,7 +53,7 @@ class ChatListState extends State<ChatList> {
   /// content instead of waiting on work done mid-scroll.
   /// Increased to 2.0 for smoother scrolling, especially on slower devices.
   static const ScrollCacheExtent _cacheExtent = ScrollCacheExtent.viewport(2.0);
-  
+
   /// Explicit pixel-based cache extent for fine-grained control
   static const double _cacheExtentPixels = 2000;
 
@@ -63,6 +63,7 @@ class ChatListState extends State<ChatList> {
   int _lastVersion = -1;
   bool _lastThinking = false;
   int _stickAttempts = 0;
+  double? _viewportHeight;
 
   /// Which messages the user has widened to the full column.
   ///
@@ -148,6 +149,20 @@ class ChatListState extends State<ChatList> {
     if (!_followLatest) return;
     _stickAttempts = 0;
     _scheduleStick();
+  }
+
+  /// And when its height does: the keyboard opening over a phone takes half of it,
+  /// and the half it would hide is the message being answered.
+  ///
+  /// Only the viewport. A step opened near the end makes the conversation longer
+  /// too, and jumping past what was just opened is not following anything.
+  bool _onMetrics(ScrollMetricsNotification notification) {
+    if (notification.depth != 0) return false;
+    final height = notification.metrics.viewportDimension;
+    final resized = _viewportHeight != null && _viewportHeight != height;
+    _viewportHeight = height;
+    if (resized) followResize();
+    return false;
   }
 
   /// Scroll one viewport up or down: the PageUp / PageDown keys on a desktop
@@ -245,12 +260,15 @@ class ChatListState extends State<ChatList> {
 
       entries.add(_Entry(
         message: message,
-        run: inRun ? ((joins ? previous!.run! : <PiMessage>[])..add(message)) : null,
+        run: inRun
+            ? ((joins ? previous!.run! : <PiMessage>[])..add(message))
+            : null,
         startsRun: !joins,
         // Widening is a choice about a reply, so every segment of one shares it.
         widenedKey: joins ? previous!.widenedKey : _widenedKey(i, message),
         ruleAbove: joins &&
-            previous!.message.toolCalls.isNotEmpty == message.content.isNotEmpty,
+            previous!.message.toolCalls.isNotEmpty ==
+                message.content.isNotEmpty,
       ));
     }
     return entries;
@@ -320,57 +338,60 @@ class ChatListState extends State<ChatList> {
 
         return Stack(
           children: [
-            ListView.builder(
-              controller: _scrollController,
-              scrollCacheExtent: _cacheExtent,
-              cacheExtent: _cacheExtentPixels,
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-              itemCount: entries.length,
-              itemBuilder: (context, index) {
-                final entry = entries[index];
-                final message = entry.message;
-                final expanded = _expandedIds.contains(entry.widenedKey);
-                final joinsNext = !entry.endsRun;
-                // The run Pi is still in has more to say, so what it changed is
-                // not reported until it is over.
-                final finished = entry.run != null &&
-                    entry.endsRun &&
-                    !message.streaming &&
-                    !(running && index == entries.length - 1);
+            NotificationListener<ScrollMetricsNotification>(
+              onNotification: _onMetrics,
+              child: ListView.builder(
+                controller: _scrollController,
+                scrollCacheExtent: _cacheExtent,
+                cacheExtent: _cacheExtentPixels,
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                itemCount: entries.length,
+                itemBuilder: (context, index) {
+                  final entry = entries[index];
+                  final message = entry.message;
+                  final expanded = _expandedIds.contains(entry.widenedKey);
+                  final joinsNext = !entry.endsRun;
+                  // The run Pi is still in has more to say, so what it changed is
+                  // not reported until it is over.
+                  final finished = entry.run != null &&
+                      entry.endsRun &&
+                      !message.streaming &&
+                      !(running && index == entries.length - 1);
 
-                return Padding(
-                  padding: EdgeInsets.only(bottom: joinsNext ? 0 : 12),
-                  // A centred column. The two sides of the conversation stay
-                  // near each other on a wide window instead of being pushed to
-                  // opposite edges of it.
-                  child: Center(
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(
-                        maxWidth: ResponsiveSizes.getChatMaxWidth(screenWidth,
-                            expanded: expanded),
-                      ),
-                      child: ChatBubble(
-                        message: message,
-                        fontScale: widget.fontScale,
-                        compact: widget.compact,
-                        expanded: expanded,
-                        onToggleExpanded: () =>
-                            _toggleExpanded(entry.widenedKey),
-                        // The reply Pi is still writing carries the live status;
-                        // finished ones carry nothing, and stay cached.
-                        status: message.streaming
-                            ? TurnStatusRow(compact: widget.compact)
-                            : null,
-                        joinsPrevious: !entry.startsRun,
-                        joinsNext: joinsNext,
-                        ruleAbove: widget.compact && entry.ruleAbove,
-                        copyText: finished ? _copyTextOf(entry.run!) : null,
-                        footer: finished ? _reviewButton(entry.run!) : null,
+                  return Padding(
+                    padding: EdgeInsets.only(bottom: joinsNext ? 0 : 12),
+                    // A centred column. The two sides of the conversation stay
+                    // near each other on a wide window instead of being pushed to
+                    // opposite edges of it.
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: ResponsiveSizes.getChatMaxWidth(screenWidth,
+                              expanded: expanded),
+                        ),
+                        child: ChatBubble(
+                          message: message,
+                          fontScale: widget.fontScale,
+                          compact: widget.compact,
+                          expanded: expanded,
+                          onToggleExpanded: () =>
+                              _toggleExpanded(entry.widenedKey),
+                          // The reply Pi is still writing carries the live status;
+                          // finished ones carry nothing, and stay cached.
+                          status: message.streaming
+                              ? TurnStatusRow(compact: widget.compact)
+                              : null,
+                          joinsPrevious: !entry.startsRun,
+                          joinsNext: joinsNext,
+                          ruleAbove: widget.compact && entry.ruleAbove,
+                          copyText: finished ? _copyTextOf(entry.run!) : null,
+                          footer: finished ? _reviewButton(entry.run!) : null,
+                        ),
                       ),
                     ),
-                  ),
-                );
-              },
+                  );
+                },
+              ),
             ),
             if (!_followLatest)
               Positioned(
