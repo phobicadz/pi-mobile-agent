@@ -33,12 +33,17 @@ TextStyle _code() =>
 
 const _padding = EdgeInsets.symmetric(horizontal: 10, vertical: 6);
 
-double _width(String source) => tablePreferredWidth(
+List<double> _columns(String source,
+        {TextStyle? body, TextStyle? code}) =>
+    tableColumnWidths(
       source,
-      bodyStyle: _body(),
-      codeStyle: _code(),
+      bodyStyle: body ?? _body(),
+      codeStyle: code ?? _code(),
       cellPadding: _padding,
     );
+
+double _width(String source) =>
+    _columns(source).fold(0, (sum, width) => sum + width);
 
 void main() {
   group('splitting a reply at its tables', () {
@@ -152,7 +157,7 @@ $_narrowTable''');
       final width = _width('''| a | b | c | d | e |
 | --- | --- | --- | --- | --- |
 | 1 | 2 | 3 | 4 | 5 |''');
-      expect(width, greaterThanOrEqualTo(5 * 96));
+      expect(width, greaterThanOrEqualTo(5 * 48));
     });
 
     test('a cell that is code is measured as code', () {
@@ -165,31 +170,33 @@ $_narrowTable''');
 | --- |
 | `lib/utils/markdown_tables.dart` |''';
 
-      final asCode = tablePreferredWidth(paths,
-          bodyStyle: const TextStyle(fontSize: 8),
-          codeStyle: const TextStyle(fontSize: 16),
-          cellPadding: _padding);
-      final asProse = tablePreferredWidth(paths,
-          bodyStyle: const TextStyle(fontSize: 16),
-          codeStyle: const TextStyle(fontSize: 8),
-          cellPadding: _padding);
+      final asCode = _columns(paths,
+          body: const TextStyle(fontSize: 8),
+          code: const TextStyle(fontSize: 16));
+      final asProse = _columns(paths,
+          body: const TextStyle(fontSize: 16),
+          code: const TextStyle(fontSize: 8));
 
-      expect(asCode, greaterThan(asProse));
+      expect(asCode.single, greaterThan(asProse.single));
     });
 
     test('a table that fits asks for nothing it cannot be given', () {
       expect(_width(_narrowTable), lessThan(358));
     });
 
-    test('the answer is bounded, however absurd the table is', () {
-      final absurd = [
-        '| column |',
-        '| --- |',
-        for (var i = 0; i < 40; i++)
-          '| ${'a' * 120} |',
-      ].join('\n');
+    test('room to spare is shared, and a shortage falls on the long columns',
+        () {
+      expect(fitColumns([100, 300], 800), [200, 600]);
+      expect(fitColumns([50, 600, 900], 650), [50, 300, 300],
+          reason: 'a column of ticks has nowhere to wrap to, and a column of '
+              'sentences does');
+    });
 
-      expect(_width(absurd), lessThanOrEqualTo(4000));
+    test('bold and code inside a cell are measured as they are drawn', () {
+      double one(String cell) =>
+          _columns('| $cell |\n| --- |\n| x |', body: const TextStyle(fontSize: 10), code: const TextStyle(fontSize: 20)).single;
+      expect(one('see `abcdef` now'), greaterThan(one('see abcdef now')));
+      expect(one('a **b `cdefgh`**'), greaterThan(one('a b cdefgh')));
     });
   });
 
@@ -305,6 +312,24 @@ $_narrowTable''');
           reason: 'it used to be 1489px tall, which is the whole reason '
               'scrolling past one was slow - the work of a scroll is '
               'proportional to how much there is of it');
+    });
+
+    testWidgets('a row is as tall as one line where its columns fit',
+        (tester) async {
+      // Shared out equally, the first column got half the table and used a tenth
+      // of it, and the second wrapped in what was left.
+      await pumpBubble(tester, '''| n | what |
+| --- | --- |
+| 1 | a sentence of some length here |
+| 2 | another one of about that length |''');
+
+      final cells = find.byType(TableCell);
+      final heights = {
+        for (var i = 0; i < 6; i++) tester.getSize(cells.at(i)).height
+      };
+      expect(heights, hasLength(1));
+      expect(tester.getSize(cells.at(0)).width,
+          lessThan(tester.getSize(cells.at(1)).width / 3));
     });
 
     testWidgets('the cells keep the markup they were written with',

@@ -1,6 +1,10 @@
+import 'dart:collection';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderBox, RenderTable;
 
 /// A Markdown reply is one document, but a table in it is not text: it is a
 /// grid, and a grid gets laid out by the width it is given.
@@ -197,69 +201,166 @@ List<String> _splitCells(String row) {
   return out;
 }
 
-/// A cell that is one span of code, which is the common case for a path or a
-/// command in a table, and the one a proportional font would measure too narrow.
-bool isCodeCell(String raw) => RegExp(r'^\s*`[^`]+`\s*$').hasMatch(raw);
-
-/// The text a cell is made of, with its inline markup dropped: `**bold**` is
-/// measured as the word it is wrapped in, which is what a column has to hold.
-String plainCellText(String raw) {
-  var text = raw.trim();
-  text = text.replaceAllMapped(RegExp(r'\*\*(.*?)\*\*'), (m) => m.group(1)!);
-  text = text.replaceAllMapped(RegExp(r'`([^`]*)`'), (m) => m.group(1)!);
-  text = text
-      .replaceAllMapped(RegExp(r'\[([^\]]*)\]\([^)]*\)'), (m) => m.group(1)!);
-  text = text.replaceAll(RegExp(r'[*_]'), '');
-  return text.trim();
-}
-
-/// How wide a table wants to be: the width that lets every column hold its
-/// longest cell on one line, with a floor under each column so a table of
-/// single characters is still a table of readable columns.
+/// How wide each column of a table wants to be: enough to hold its longest cell
+/// on one line, with a floor so that a column of single characters is still one.
 ///
-/// Measured with [TextPainter] on the strings, at the style the cells are drawn
-/// in. That is cheaper than what it replaces - `Table` measures every cell, in
-/// every column, for its intrinsic widths, on every layout pass - and it is
-/// done once per reply, inside the body that is already cached.
-double tablePreferredWidth(
+/// A column is measured as one text with a line per cell, not cell by cell.
+/// Shaping text is most of what a table costs on a phone, and every separate
+/// piece of it pays a price of its own before the first letter: this is one per
+/// column where there used to be one per cell - on top of the one per cell that
+/// drawing the table takes anyway.
+///
+/// Remembered, because the answer is asked for again on every token of a reply
+/// that goes on after its table.
+List<double> tableColumnWidths(
   String source, {
   required TextStyle bodyStyle,
   required TextStyle codeStyle,
   required EdgeInsets cellPadding,
-  double floorPerColumn = 96,
-  double maxWidth = 4000,
+  double floor = 48,
 }) {
-  final columns = tableColumns(source);
-  if (columns.isEmpty) return 0;
+  final key = (source, bodyStyle.fontSize ?? 0);
+  final known = _measured.remove(key);
+  if (known != null) return _measured[key] = known;
 
-  var total = 0.0;
-  for (final cells in columns) {
-    var widest = 0.0;
-    for (final raw in cells) {
-      final style = isCodeCell(raw) ? codeStyle : bodyStyle;
-      final painter = TextPainter(
-        text: TextSpan(text: plainCellText(raw), style: style),
-        textDirection: ui.TextDirection.ltr,
-        maxLines: 1,
-      )..layout();
-      if (painter.width > widest) widest = painter.width;
+  final widths = <double>[
+    for (final cells in tableColumns(source))
+      math.max(
+        floor,
+        _columnTextWidth(cells, bodyStyle, codeStyle) + cellPadding.horizontal,
+      ),
+  ];
+  _measured[key] = widths;
+  if (_measured.length > _maxMeasured) _measured.remove(_measured.keys.first);
+  return widths;
+}
+
+const int _maxMeasured = 64;
+final LinkedHashMap<(String, double), List<double>> _measured = LinkedHashMap();
+
+double _columnTextWidth(List<String> cells, TextStyle body, TextStyle code) {
+  final painter = TextPainter(
+    text: TextSpan(style: body, children: [
+      for (final (row, cell) in cells.indexed) ...[
+        if (row > 0) const TextSpan(text: '\n'),
+        ..._cellSpans(
+          cell.trim(),
+          row == 0 ? body.copyWith(fontWeight: FontWeight.w600) : body,
+          code,
+        ),
+      ],
+    ]),
+    textDirection: ui.TextDirection.ltr,
+  )..layout();
+  final width = painter.maxIntrinsicWidth;
+  painter.dispose();
+
+  // An emoji's font arrives after the text that needs it, and is wider than what
+  // stood in for it. The rest is rounding: a column a hair too narrow wraps.
+  final emoji = cells.any(_emoji.hasMatch) ? (body.fontSize ?? 13) : 0;
+  return width.ceilToDouble() + 1 + emoji;
+}
+
+final RegExp _emoji =
+    RegExp(r'[\u2190-\u2BFF\u{1F000}-\u{1FAFF}]', unicode: true);
+
+final RegExp _inline = RegExp(r'`([^`]+)`|\*\*(.+?)\*\*|\[([^\]]*)\]\([^)]*\)');
+
+/// A cell's text in the faces it will be drawn in, its markup dropped. Code is
+/// wider than the same words in the body face, and bold wider than plain; both
+/// are how a column measured as plain text comes out too narrow for itself.
+List<TextSpan> _cellSpans(String cell, TextStyle body, TextStyle code) {
+  // What `strong` and links are drawn at in a reply: one step up from a cell.
+  final larger = body.copyWith(fontSize: (body.fontSize ?? 13) * 14 / 13);
+  final spans = <TextSpan>[];
+  var from = 0;
+  for (final match in _inline.allMatches(cell)) {
+    if (match.start > from) {
+      spans.add(TextSpan(text: cell.substring(from, match.start), style: body));
     }
-    final withPadding = widest + cellPadding.left + cellPadding.right;
-    total += withPadding < floorPerColumn ? floorPerColumn : withPadding;
+    if (match.group(1) case final text?) {
+      spans.add(TextSpan(text: text, style: code));
+    } else if (match.group(2) case final text?) {
+      spans.addAll(
+          _cellSpans(text, larger.copyWith(fontWeight: FontWeight.bold), code));
+    } else {
+      spans.add(TextSpan(text: match.group(3), style: larger));
+    }
+    from = match.end;
+  }
+  if (from < cell.length) {
+    spans.add(TextSpan(text: cell.substring(from), style: body));
+  }
+  return spans;
+}
+
+/// Share [width] between columns that asked for [wanted].
+///
+/// Room to spare is shared in proportion. Where there is not enough, a column
+/// that asked for less than an even share gets what it asked for and the rest
+/// divide what is left: it is the long columns that have somewhere to wrap.
+List<double> fitColumns(List<double> wanted, double width) {
+  final total = wanted.fold(0.0, (sum, w) => sum + w);
+  if (total <= 0) return wanted;
+  if (total <= width) return [for (final w in wanted) w * width / total];
+
+  final out = List.filled(wanted.length, 0.0);
+  final order = List.generate(wanted.length, (i) => i)
+    ..sort((a, b) => wanted[a].compareTo(wanted[b]));
+  var left = width;
+  for (final (done, column) in order.indexed) {
+    out[column] = math.min(wanted[column], left / (order.length - done));
+    left -= out[column];
+  }
+  return out;
+}
+
+/// Gives each column of a table its own width, through the one setting the
+/// Markdown style sheet has for all of them.
+///
+/// Known before the table is laid out, so nothing in it is measured again.
+@immutable
+class MeasuredColumnWidths extends TableColumnWidth {
+  const MeasuredColumnWidths(this.widths);
+
+  final List<double> widths;
+
+  double _widthOf(Iterable<RenderBox> cells) {
+    final table = cells.first.parent;
+    if (table is! RenderTable) return 96;
+    // The setting is not told which column it is being asked about; the top cell
+    // of the column is what says so.
+    final column = table.row(0).toList().indexOf(cells.first);
+    return column >= 0 && column < widths.length ? widths[column] : 96;
   }
 
-  return total > maxWidth ? maxWidth : total;
+  @override
+  double minIntrinsicWidth(Iterable<RenderBox> cells, double containerWidth) =>
+      _widthOf(cells);
+
+  @override
+  double maxIntrinsicWidth(Iterable<RenderBox> cells, double containerWidth) =>
+      _widthOf(cells);
+
+  // By value: a style sheet holding a new but equal one must not look like a
+  // change, or every table in a reply is parsed again on each token of it.
+  @override
+  bool operator ==(Object other) =>
+      other is MeasuredColumnWidths && listEquals(other.widths, widths);
+
+  @override
+  int get hashCode => Object.hashAll(widths);
 }
 
 /// A table, given the width it asked for.
 ///
-/// [tableBuilder] renders the table at the width it is handed, which is the point: the
-/// child is built by the caller because the caller knows how a table is drawn
-/// here, and all this knows is how wide one needs to be.
+/// [tableBuilder] renders the table with the columns it is handed: the caller
+/// knows how a table is drawn here, and all this knows is how wide one needs to
+/// be.
 class MarkdownTableFrame extends StatelessWidget {
   const MarkdownTableFrame({
     super.key,
-    required this.preferredWidth,
+    required this.columnWidths,
     required this.tableBuilder,
   });
 
@@ -268,45 +369,35 @@ class MarkdownTableFrame extends StatelessWidget {
   /// A bound, not a licence: the width a table actually wants is usually several
   /// screens of prose, and a reader is not going to swipe through that. Two and
   /// a half times the bubble is about a swipe and a half on a phone, which is a
-  /// thing a person will do, and enough to take a column from 73px to something
-  /// they can read. Past the bound the columns share what they were given -
-  /// which is what happens today - but they share it across more width.
+  /// thing a person will do. Past the bound the long columns wrap.
   static const double _maxWidthMultiple = 2.5;
 
-  /// The width the table's own text asked for, from [tablePreferredWidth],
-  /// computed when the reply was built - not on every layout pass. A measurement
-  /// of the whole table repeated on each frame is the cost this whole file
-  /// exists to avoid.
-  final double preferredWidth;
+  /// The widths the table's own text asked for, from [tableColumnWidths].
+  final List<double> columnWidths;
 
-  final Widget Function(BuildContext context, double width) tableBuilder;
+  final Widget Function(BuildContext context, MeasuredColumnWidths columns)
+      tableBuilder;
 
   @override
   Widget build(BuildContext context) {
+    final wanted = columnWidths.fold(0.0, (sum, width) => sum + width);
+
     return LayoutBuilder(
       builder: (context, constraints) {
-        if (!constraints.hasBoundedWidth) {
-          return tableBuilder(context, preferredWidth);
-        }
-        final available = constraints.maxWidth;
-        final given = preferredWidth <= available
-            ? available
-            : (preferredWidth < available * _maxWidthMultiple
-                ? preferredWidth
-                : available * _maxWidthMultiple);
-        if (given <= available) {
-          // The bubble is wider than the table needs. It is laid out as any
-          // other block of the reply, and nothing about this file has changed
-          // what that looks like.
-          return tableBuilder(context, available);
-        }
+        final available =
+            constraints.hasBoundedWidth ? constraints.maxWidth : wanted;
+        final width =
+            wanted.clamp(available, available * _maxWidthMultiple).toDouble();
+        final table = SizedBox(
+          width: width,
+          child: tableBuilder(
+              context, MeasuredColumnWidths(fitColumns(columnWidths, width))),
+        );
+        if (width <= available) return table;
         return Scrollbar(
           child: SingleChildScrollView(
             scrollDirection: Axis.horizontal,
-            child: SizedBox(
-              width: given,
-              child: tableBuilder(context, given),
-            ),
+            child: table,
           ),
         );
       },

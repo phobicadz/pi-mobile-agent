@@ -663,11 +663,13 @@ class ChatBubble extends StatelessWidget {
         // A table that fits is rendered exactly as it was. A table that does
         // not scrolls sideways, which is what this app already does for a code
         // block, and what every other narrow reader does for a table.
-        final bodyStyle = TextStyle(fontSize: _font(13), color: textColor);
-        final codeStyle = TextStyle(
-            fontSize: _font(13),
-            fontFamily: 'JetBrainsMono',
-            color: textColor);
+        // The style a cell is drawn in, the theme's part of it included: its
+        // letter spacing is a quarter of a pixel, which is a word wrapped at the
+        // end of every cell long enough to matter.
+        final cell = Theme.of(context).textTheme.bodyMedium ?? const TextStyle();
+        final bodyStyle = cell.copyWith(fontSize: _font(13));
+        final codeStyle =
+            cell.copyWith(fontSize: _font(13), fontFamily: 'JetBrainsMono');
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -675,20 +677,15 @@ class ChatBubble extends StatelessWidget {
             for (final segment in segments)
               segment.isTable
                   ? MarkdownTableFrame(
-                      // Once, here, inside the body that is already cached -
-                      // which is the only reason measuring a whole table is not
-                      // the cost this change exists to remove.
-                      preferredWidth: tablePreferredWidth(
+                      columnWidths: tableColumnWidths(
                         segment.source,
                         bodyStyle: bodyStyle,
                         codeStyle: codeStyle,
                         cellPadding: _tableCellPadding,
                       ),
-                      tableBuilder: (context, width) => SizedBox(
-                        width: width,
-                        child: _markdownBody(
-                            context, segment.source, textColor, palette),
-                      ),
+                      tableBuilder: (context, columns) => _markdownBody(
+                          context, segment.source, textColor, palette,
+                          columns: columns),
                     )
                   : _markdownBody(
                       context, segment.source, textColor, palette),
@@ -711,7 +708,7 @@ class ChatBubble extends StatelessWidget {
   /// and nothing else: the same builders, the same style sheet, so a table cut
   /// out of a document looks like the document it came from.
   Widget _markdownBody(BuildContext context, String data, Color textColor,
-      ChatPalette palette) {
+      ChatPalette palette, {TableColumnWidth? columns}) {
     final isDark = palette.isDark;
     return MarkdownBody(
       data: data,
@@ -734,6 +731,7 @@ class ChatBubble extends StatelessWidget {
         p: TextStyle(fontSize: _font(14), color: textColor, height: 1.4),
         tableBody: TextStyle(fontSize: _font(13), color: textColor),
         tableCellsPadding: _tableCellPadding,
+        tableColumnWidth: columns,
         code: TextStyle(
           fontSize: _font(13),
           fontFamily: 'JetBrainsMono',
@@ -1499,8 +1497,7 @@ class _BelowTopEdge extends CustomClipper<Rect> {
 /// whether the call *worked*, because that is what a person scanning a run is
 /// checking: a failed one says so without being opened.
 ///
-/// Its open state lives here, so like a folded diff it closes again once the
-/// message has been scrolled well out of view.
+/// Its open state lives here, and so for as long as the chat keeps the row.
 class _ToolStepLine extends StatefulWidget {
   const _ToolStepLine({
     super.key,
