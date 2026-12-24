@@ -182,10 +182,10 @@ function getGitBranch(cwd: string): string | null {
 }
 
 // Directories recently used by Pi sessions, most recent first (deduplicated).
-function recentDirectories(): string[] {
+async function recentDirectories(): Promise<string[]> {
   const seen = new Set<string>();
   const dirs: string[] = [];
-  for (const session of listPiSessions({ limit: 200 })) {
+  for (const session of await listPiSessions({ limit: 200 })) {
     if (session.cwd && !seen.has(session.cwd)) {
       seen.add(session.cwd);
       dirs.push(session.cwd);
@@ -496,7 +496,7 @@ async function handleClientMessage(ws: WebSocket, message: any) {
             ...listing,
             current: currentCwd,
             cwdDisplay: shrinkHome(currentCwd),
-            recent: recentDirectories(),
+            recent: await recentDirectories(),
           },
         })
       );
@@ -541,7 +541,7 @@ async function handleClientMessage(ws: WebSocket, message: any) {
             ...listing,
             current: currentCwd,
             cwdDisplay: shrinkHome(currentCwd),
-            recent: recentDirectories(),
+            recent: await recentDirectories(),
           },
         })
       );
@@ -904,7 +904,7 @@ async function handleClientMessage(ws: WebSocket, message: any) {
         // Pi's own session history, read from its session store on disk.
         response = {
           success: true,
-          data: { sessions: listPiSessions({ cwd: params.cwd }) },
+          data: { sessions: await listPiSessions({ cwd: params.cwd }) },
         };
         break;
       case "resume_session":
@@ -1053,9 +1053,9 @@ app.get("/api/models", async (req, res) => {
   }
 });
 
-app.get("/api/sessions", (req, res) => {
+app.get("/api/sessions", async (req, res) => {
   try {
-    res.json({ sessions: listPiSessions() });
+    res.json({ sessions: await listPiSessions() });
   } catch (err) {
     res.status(500).json({ error: (err as Error).message });
   }

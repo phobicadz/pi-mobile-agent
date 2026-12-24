@@ -1,5 +1,7 @@
 import { spawnSync } from "child_process";
-import { existsSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "fs";
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from "fs";
+import type { Stats } from "fs";
+import { readdir, readFile, stat } from "fs/promises";
 import { randomUUID } from "crypto";
 import os from "os";
 import path from "path";
@@ -43,10 +45,14 @@ function textOf(content: unknown): string {
   return "";
 }
 
-function parseSessionFile(filePath: string): PiSessionInfo | null {
+interface SessionFile {
+  path: string;
+  stat: Stats;
+}
+
+async function parseSessionFile(filePath: string, stat: Stats): Promise<PiSessionInfo | null> {
   try {
-    const stat = statSync(filePath);
-    const lines = readFileSync(filePath, "utf8").split("\n");
+    const lines = (await readFile(filePath, "utf8")).split("\n");
     let id = "";
     let cwd = "";
     let created = "";
@@ -139,41 +145,85 @@ export function sessionCwdOf(sessionPath: string): string | undefined {
 }
 
 /**
+ * What each session file said, for as long as the file has not changed.
+ *
+ * A summary needs the whole file (the last name in it wins, and the messages are
+ * counted), and an archive is hundreds of megabytes of files that never change
+ * again. The read is held as a promise, so two clients opening the app together
+ * share one instead of each starting their own.
+ */
+const summaries = new Map<
+  string,
+  { mtimeMs: number; size: number; info: Promise<PiSessionInfo | null> }
+>();
+
+function summaryOf(file: SessionFile): Promise<PiSessionInfo | null> {
+  const known = summaries.get(file.path);
+  if (known && known.mtimeMs === file.stat.mtimeMs && known.size === file.stat.size) {
+    return known.info;
+  }
+  const info = parseSessionFile(file.path, file.stat);
+  summaries.set(file.path, { mtimeMs: file.stat.mtimeMs, size: file.stat.size, info });
+  // A file that could not be read this time may be readable the next.
+  void info.then((result) => {
+    if (!result && summaries.get(file.path)?.info === info) summaries.delete(file.path);
+  });
+  return info;
+}
+
+/**
  * List saved Pi sessions, most recently modified first.
  * When cwd is given, only sessions from that working directory are returned.
+ *
+ * Asynchronous throughout: this process also relays Pi's events to every open
+ * browser, and while it reads an archive synchronously every chat is frozen.
+ * Files are ordered by their stat before any is opened, so only as many are read
+ * as the list has room for.
  */
-export function listPiSessions(options: { cwd?: string; limit?: number } = {}): PiSessionInfo[] {
+export async function listPiSessions(
+  options: { cwd?: string; limit?: number } = {},
+): Promise<PiSessionInfo[]> {
   const root = defaultSessionDir();
-  if (!existsSync(root)) return [];
-
   const wantedCwd = options.cwd ? path.resolve(options.cwd) : undefined;
-  const sessions: PiSessionInfo[] = [];
 
-  for (const dirName of readdirSync(root)) {
-    const dirPath = path.join(root, dirName);
-    let dirStat;
-    try {
-      dirStat = statSync(dirPath);
-    } catch {
-      continue;
-    }
-    if (!dirStat.isDirectory()) continue;
+  const dirs = (await readdir(root, { withFileTypes: true }).catch(() => []))
+    .filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
+    .filter((entry) => !wantedCwd || path.resolve(decodeSessionDirName(entry.name)) === wantedCwd);
 
-    if (wantedCwd) {
-      const decoded = path.resolve(decodeSessionDirName(dirName));
-      if (decoded !== wantedCwd) continue;
-    }
+  const files: SessionFile[] = [];
+  await Promise.all(
+    dirs.map(async (dir) => {
+      const dirPath = path.join(root, dir.name);
+      const names = await readdir(dirPath).catch(() => [] as string[]);
+      await Promise.all(
+        names
+          .filter((name) => name.endsWith(".jsonl"))
+          .map(async (name) => {
+            const filePath = path.join(dirPath, name);
+            const found = await stat(filePath).catch(() => null);
+            if (found) files.push({ path: filePath, stat: found });
+          }),
+      );
+    }),
+  );
+  files.sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs);
 
-    for (const fileName of readdirSync(dirPath)) {
-      if (!fileName.endsWith(".jsonl")) continue;
-      const info = parseSessionFile(path.join(dirPath, fileName));
-      if (info) sessions.push(info);
-    }
+  // Forget the files that are gone. Only a full listing can tell.
+  if (!wantedCwd) {
+    const present = new Set(files.map((file) => file.path));
+    for (const known of summaries.keys()) if (!present.has(known)) summaries.delete(known);
   }
 
-  sessions.sort((a, b) => b.modified.localeCompare(a.modified));
   const limit = options.limit ?? 50;
-  return sessions.slice(0, limit);
+  const sessions: PiSessionInfo[] = [];
+  // One at a time: parsing happens on the event loop, and the gap between two
+  // files is where everything else this process does gets its turn.
+  for (const file of files) {
+    if (sessions.length >= limit) break;
+    const info = await summaryOf(file);
+    if (info) sessions.push(info);
+  }
+  return sessions;
 }
 
 /**

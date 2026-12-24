@@ -42,7 +42,7 @@ the deploy script finds it itself, but a hand-run `flutter` command needs the fu
 backend/src/index.ts        Express + WebSocket server; owns currentCwd, spawns `pi --mode rpc`,
                             relays every Pi event to all connected clients
 backend/src/pi-rpc-client.ts  RPC protocol wrapper over the pi child's stdio
-backend/src/session-store.ts  Reads Pi's on-disk session history (list_sessions, sessionCwdOf)
+backend/src/session-store.ts  Reads Pi's on-disk session history, cached per file (list_sessions, sessionCwdOf)
 backend/src/fs-browser.ts     Directory/file browsing for the app's folder picker
 backend/src/github-repos.ts   Listing the user's GitHub repos + cloning one, through the gh CLI
 frontend/lib/main.dart        Entry; resolves the WebSocket URL (web: same host that served the page)
@@ -80,6 +80,12 @@ Pi does not carry (`set_notifications`) starts at the `case` in `index.ts` inste
   has no name, which is the app's signal to show nothing.
 - **Sessions are persisted** (no `--no-session`) so `/resume` can reload them. Resuming
   re-enters the directory recorded in the session file.
+- **Session files are read asynchronously, and each one once.** `listPiSessions` serves the
+  session list *and* the "recent" folders in every `list_files` / `list_dir`, over an archive
+  of hundreds of files and megabytes. It orders them by `stat`, opens only as many as the list
+  has room for, and keeps each summary until the file's mtime or size changes (315 files:
+  790ms with the event loop blocked throughout, now 5ms once read). Don't put a `readFileSync`
+  back on that path: this process relays Pi's events, and a blocked loop is a frozen chat.
 - **A clone is a child process, not a Pi command.** `list_repos` / `clone_repo` (the
   file browser's "Clone from GitHub") are handled in `index.ts` through
   `github-repos.ts`, which shells out to the **GitHub CLI** — the only thing on this box
@@ -176,9 +182,9 @@ Pi does not carry (`set_notifications`) starts at the `case` in `index.ts` inste
   `Icons.*` name only fails at the web compile step, with `Error: Member not found:`.
 - **There is no app bar.** The app is four places — `Place.chat`, `edits`, `files`, `sessions` — and each pane carries its own `PaneHeader`, because on a wide window three of them are on screen at once. Below 900px they are tabs (`NavigationBar`); from 900px the chat stays and one side pane stands beside it (Sessions / Files / Edits); from `ResponsiveSizes.threePaneMinWidth` (1240px) the edits get a pane of their own. Test a layout change at all three: `test/workspace_test.dart` uses 390, 1000 and 1440.
   - **Each place owns its facts.** The chat's header has the session name and the model; the directory is in Files, the branch in Edits. A session with no name is called by its directory, which is a true thing about it rather than a placeholder.
-  - **A pane is mounted the first time it is visited, and kept.** Each asks the backend for something on mount, so mounting all four at start would be three requests nobody made; `_visited` in `home_screen.dart` is that rule. On a wide window the side pane also waits for the first state: `list_sessions` reads every session file synchronously (0.7s warm and far longer cold, for 315 files), and the backend answers nothing else meanwhile, so asked for first it held up the chat. What a sheet got for free by being reopened — fresh contents — a kept pane gets from its `active` flag: false → true reloads it.
+  - **A pane is mounted the first time it is visited, and kept.** Each asks the backend for something on mount, so mounting all four at start would be three requests nobody made; `_visited` in `home_screen.dart` is that rule. On a wide window the side pane also waits for the first state, so the conversation is asked for before the list of the others. What a sheet got for free by being reopened — fresh contents — a kept pane gets from its `active` flag: false → true reloads it.
   - `FileBrowser` is keyed by the working directory, so changing that *replaces* it while its own `setWorkingDirectory` is still waiting. Anything it does afterwards has to be captured before the `await`.
-  - `SessionsPane` sits beside a live chat, so it can go stale. It refreshes when the live session's path or name changes, or once when a new one first ends a run — not on every state update, because `list_sessions` reads every saved file. That refresh is `refreshSessions()`, not `loadSessions()`: the second one clears `error`, and a background refresh must not wipe a message someone is reading.
+  - `SessionsPane` sits beside a live chat, so it can go stale. It refreshes when the live session's path or name changes, or once when a new one first ends a run — not on every state update. That refresh is `refreshSessions()`, not `loadSessions()`: the second one clears `error`, and a background refresh must not wipe a message someone is reading.
   - **The tab bar gets a `MediaQuery` of its own** so it can dip 12px into the home-indicator band. That bypasses the `Scaffold` stripping the *top* inset from it, so it has to be zeroed by hand — without that the bar is 44px too tall on a notched phone and nowhere else.
 - **A run is one reply but many messages.** Pi sends a message per step, and `ChatList._entriesOf` draws consecutive ones as one bubble by telling each `ChatBubble` whether it `joinsPrevious` / `joinsNext`. They stay one list item each on purpose: merging them would lay out a hundred-step run whole whenever any of it scrolled into view, and would miss the body cache every time the last step changed. A compaction or a local note ends a run. Two boxes of one colour meeting at a fractional pixel show a hairline, which is what the 1px `boxShadow` on a joined segment is for.
 - **The busy line outlives the message.** Pi finishes a message *before* the tool it calls runs, so nothing is streaming for the length of a build. `ChatList._busyBetweenMessages` keeps a status segment on the end of the run until it is over.
