@@ -75,6 +75,20 @@ Future<bool?> loadCompactChat() async => switch (_read(_compactKey)) {
 
 void saveCompactChat(bool compact) => _write(_compactKey, compact ? '1' : '0');
 
+String _paneKey(SizedPane pane) => 'pi-mobile-agent.paneWidth.${pane.name}';
+
+/// Read back how wide a pane was dragged. Anything that is not a real width -
+/// `double.tryParse` accepts "NaN" and "Infinity" - is the default.
+Future<double?> loadPaneWidth(SizedPane pane) async {
+  final width = double.tryParse(_read(_paneKey(pane)) ?? '');
+  return width != null && width.isFinite ? width : null;
+}
+
+/// An empty value parses to null, which is what a pane put back to its own width
+/// should read as.
+void savePaneWidth(SizedPane pane, double? width) =>
+    _write(_paneKey(pane), width?.toString() ?? '');
+
 /// Storage can be refused outright (private mode, blocked cookies), and an app
 /// that throws on startup over its text size is not an app - one that falls back
 /// to its default is.

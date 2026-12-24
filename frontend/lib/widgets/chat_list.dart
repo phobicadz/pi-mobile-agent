@@ -139,6 +139,17 @@ class ChatListState extends State<ChatList> {
     _stickNow();
   }
 
+  /// Stay at the newest message when the chat's width changes under it.
+  ///
+  /// Text in a narrower column wraps into more lines, and the list keeps its
+  /// offset from the top: without this the end of the conversation slides out of
+  /// view while the bar is being dragged. Someone reading further up stays put.
+  void followResize() {
+    if (!_followLatest) return;
+    _stickAttempts = 0;
+    _scheduleStick();
+  }
+
   /// Scroll one viewport up or down: the PageUp / PageDown keys on a desktop
   /// keyboard.
   ///

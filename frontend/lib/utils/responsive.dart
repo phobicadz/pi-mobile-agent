@@ -43,13 +43,51 @@ class ResponsiveSizes {
   /// sessions. Below it the chat between them would be narrower than a tablet's.
   static const double threePaneMinWidth = 1240.0;
 
-  /// The pane holding the sessions and the files.
+  /// The pane beside the chat: the width it comes with, and how far it can be
+  /// dragged either way.
   static const double sidePaneWidth = 300.0;
+  static const double sidePaneMinWidth = 180.0;
+  static const double sidePaneMaxWidth = 500.0;
 
-  /// The pane holding the edits: a third of the window, within the widths a diff
-  /// is readable at and worth having.
+  static const double editsPaneMinWidth = 280.0;
+  static const double editsPaneMaxWidth = 700.0;
+
+  /// What the panes on either side have to leave the chat, the bars included.
+  /// About a phone's width, which is a width the chat is known to work at.
+  static const double chatPaneMinWidth = 400.0;
+
+  /// The width the edits come with: a third of the window, within the widths a
+  /// diff is readable at and worth having.
   static double editsPaneWidth(double windowWidth) =>
       (windowWidth * 0.32).clamp(380.0, 480.0);
+
+  /// How wide each pane is in a window [total] wide. [side] and [edits] are the
+  /// widths someone chose; null is the one it comes with.
+  ///
+  /// A chosen width is a wish. It was made in one window and may be opened in a
+  /// smaller one, where the chat comes first - and since the wish is what is
+  /// stored, the wider window gets it back. The minimums always fit: this is only
+  /// used from [desktopThreshold] up, and with edits from [threePaneMinWidth].
+  static ({double side, double edits}) paneWidths(
+    double total, {
+    double? side,
+    double? edits,
+    required bool hasEdits,
+  }) {
+    double fit(double wish, double min, double max, double others) =>
+        wish.clamp(
+            min, math.max(min, math.min(max, total - others - chatPaneMinWidth)));
+
+    final sideWidth = fit(side ?? sidePaneWidth, sidePaneMinWidth,
+        sidePaneMaxWidth, hasEdits ? editsPaneMinWidth : 0);
+    return (
+      side: sideWidth,
+      edits: hasEdits
+          ? fit(edits ?? editsPaneWidth(total), editsPaneMinWidth,
+              editsPaneMaxWidth, sideWidth)
+          : 0,
+    );
+  }
 
   // ============================================================================
   // Standard Padding Values

@@ -32,6 +32,9 @@ enum AppColorScheme {
 }
 
 /// An editor theme's dark half, and its light half where the theme ships one.
+/// The panes beside the chat whose width can be changed.
+enum SizedPane { side, edits }
+
 typedef _EditorFamily = ({EditorPalette dark, EditorPalette? light});
 
 extension AppColorSchemeExt on AppColorScheme {
@@ -197,6 +200,23 @@ class AppearanceController extends ChangeNotifier {
     notifyListeners();
   }
 
+  final Map<SizedPane, double> _paneWidths = {};
+
+  /// How wide a pane beside the chat was dragged, or null where it never was.
+  double? paneWidth(SizedPane pane) => _paneWidths[pane];
+
+  /// Keep a pane's width. Null puts it back to the one it comes with.
+  void setPaneWidth(SizedPane pane, double? width) {
+    if (_paneWidths[pane] == width) return;
+    if (width == null) {
+      _paneWidths.remove(pane);
+    } else {
+      _paneWidths[pane] = width;
+    }
+    savePaneWidth(pane, width);
+    notifyListeners();
+  }
+
   /// What every size in the chat is multiplied by. 1.0 is the size the bubbles
   /// were laid out for.
   double get fontScale => 1.0 + _fontLevel * _step;
@@ -271,7 +291,13 @@ class AppearanceController extends ChangeNotifier {
     final storedCompact = await loadCompactChat();
     if (storedCompact != null) _compactChat = storedCompact;
 
-    if (storedTheme != null ||
+    for (final pane in SizedPane.values) {
+      final width = await loadPaneWidth(pane);
+      if (width != null) _paneWidths[pane] = width;
+    }
+
+    if (_paneWidths.isNotEmpty ||
+        storedTheme != null ||
         storedColorScheme != null ||
         storedScale != null ||
         storedFileScale != null ||

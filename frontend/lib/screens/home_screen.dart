@@ -14,6 +14,7 @@ import '../widgets/edits_pane.dart';
 import '../widgets/file_browser.dart';
 import '../widgets/model_selector.dart';
 import '../widgets/pane_header.dart';
+import '../widgets/resizable_panes.dart';
 import '../widgets/sessions_pane.dart';
 import '../widgets/settings_drawer.dart';
 
@@ -285,27 +286,13 @@ class _HomeScreenState extends State<HomeScreen> {
       body: SafeArea(
         bottom: false,
         child: wide
-            ? Row(
-                children: [
-                  SizedBox(
-                    width: ResponsiveSizes.sidePaneWidth,
-                    child: _sidePane(side, withEdits: !threePanes),
-                  ),
-                  Expanded(child: _chatPane(reviewEdits: !threePanes)),
-                  if (threePanes)
-                    Container(
-                      width: ResponsiveSizes.editsPaneWidth(
-                          MediaQuery.sizeOf(context).width),
-                      decoration: BoxDecoration(
-                        border: Border(
-                          left: BorderSide(
-                              color:
-                                  Theme.of(context).colorScheme.outlineVariant),
-                        ),
-                      ),
-                      child: EditsPane(onUseInPrompt: _useReferenceInPrompt),
-                    ),
-                ],
+            ? ResizablePanes(
+                side: _sidePane(side, withEdits: !threePanes),
+                chat: _chatPane(reviewEdits: !threePanes),
+                edits: threePanes
+                    ? EditsPane(onUseInPrompt: _useReferenceInPrompt)
+                    : null,
+                onChatResized: () => _chatKey.currentState?.followResize(),
               )
             : Column(
                 children: [
@@ -441,6 +428,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         onPressed: () => _show(place),
                         style: TextButton.styleFrom(
                           minimumSize: const Size(0, 44),
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
                           foregroundColor: place == side
                               ? scheme.onPrimaryContainer
                               : scheme.onSurfaceVariant,
@@ -449,12 +437,15 @@ class _HomeScreenState extends State<HomeScreen> {
                           shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(12)),
                         ),
-                        child: Text(switch (place) {
-                          Place.sessions => 'Sessions',
-                          Place.files => 'Files',
-                          Place.edits => 'Edits',
-                          Place.chat => 'Chat',
-                        }),
+                        child: Text(
+                            switch (place) {
+                              Place.sessions => 'Sessions',
+                              Place.files => 'Files',
+                              Place.edits => 'Edits',
+                              Place.chat => 'Chat',
+                            },
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis),
                       ),
                     ),
                   ),

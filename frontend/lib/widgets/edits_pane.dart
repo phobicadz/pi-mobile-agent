@@ -199,7 +199,15 @@ class _FileCardState extends State<_FileCard> {
                   ),
                 ),
                 const SizedBox(width: 8),
-                _Counts(added: edit.added, removed: edit.removed),
+                // Four-figure counts shrink rather than push the name out of a
+                // pane that has been dragged narrow.
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 76),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: _Counts(added: edit.added, removed: edit.removed),
+                  ),
+                ),
                 IconButton(
                   icon: const Icon(Icons.reply, size: 20),
                   color: scheme.onSurfaceVariant,

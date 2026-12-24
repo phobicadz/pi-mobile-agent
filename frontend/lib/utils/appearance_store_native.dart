@@ -32,3 +32,7 @@ void saveFileFontScale(double scale) {}
 Future<bool?> loadCompactChat() async => null;
 
 void saveCompactChat(bool compact) {}
+
+Future<double?> loadPaneWidth(SizedPane pane) async => null;
+
+void savePaneWidth(SizedPane pane, double? width) {}
